@@ -5,7 +5,7 @@ Author: Open-Source Contributor
 
 Features:
 - SENSE: Real-time biometric visualization (EDA, BVP/PPG).
-- THINK: Live model inference (Majority, Random Forest, 1D-CNN) across 3 sensor sets.
+- THINK: Random Forest checkpoint inference and illustrative baseline/CNN outputs.
 - ACT: Side-by-side comparison of deterministic rules vs. LLM recommendations.
 - REPLAY: Authentic chronological replay of held-out PhysioNet sessions with step-by-step buffering.
 - Zero fake measurements; clearly labels mock vs. real hardware and models.
@@ -68,9 +68,7 @@ st.markdown(
     "**Researcher:** Research Team, Academic Research"
 )
 st.info(
-    "ℹ️ **PhysioNet Recorded Data Replay (Not Live Hardware):** "
-    "This dashboard operates as an offline chronological replay demonstrator of physiological sessions (EDA, PPG) "
-    "from PhysioNet (DS1, N=34) or synthetic streams. Live hardware streaming is currently pending physical EmotiBit validation."
+    "Choose a recorded PhysioNet session or a synthetic signal demonstration in the sidebar."
 )
 st.markdown("---")
 
@@ -109,17 +107,29 @@ input_mode = st.sidebar.selectbox(
         "Mode A: PhysioNet Recorded Replay (Pre-recorded Benchmark)",
         "Mode B: Synthetic Signal Demo (Zero Dataset Dependency)",
         "Mode C: EmotiBit File Import (Local CSV)",
-        "Mode D: Live EmotiBit Adapter (UDP Broadcast)"
+        "Mode D: Live EmotiBit via Oscilloscope"
     ]
 )
 
+if input_mode.startswith("Mode C"):
+    st.warning(
+        "EmotiBit CSV import is pending. Record locally with EmotiBit Oscilloscope "
+        "and export the recording with EmotiBit DataParser."
+    )
+    st.stop()
+
 if input_mode.startswith("Mode D"):
-    st.sidebar.warning("⚠️ Live EmotiBit device not detected on UDP port 31337. (Pending researcher physical hardware test).")
+    st.warning(
+        "Live EmotiBit input is pending. Use EmotiBit Oscilloscope to view and record "
+        "the device's signals on the local Wi-Fi network."
+    )
+    st.stop()
 
 dataset_available = os.path.exists(DATASET_ROOT) and os.path.isdir(DATASET_ROOT)
 
 if input_mode.startswith("Mode A") and not dataset_available:
     st.sidebar.error(f"⚠️ PhysioNet dataset root not found at `{DATASET_ROOT}`. Switch to 'Mode B: Synthetic Signal Demo' or configure `WEARABLE_DATA_DIR`.")
+    st.stop()
 
 # 2. Session & Subject Selector
 selected_subject = "S01"
@@ -146,36 +156,29 @@ replay_step = st.sidebar.slider("Replay Window Stride (seconds):", min_value=1.0
 # Initialize Session State
 session_key_tracker = f"{input_mode}_{selected_subject}_{selected_session_type}"
 if "adapter" not in st.session_state or st.session_state.get("current_session_key") != session_key_tracker:
-    sess_data = None
     if input_mode.startswith("Mode A"):
-        if dataset_available:
-            try:
-                if selected_session_type == "STRESS":
-                    sess_data = loader.load_subject_stress_session(selected_subject)
-                else:
-                    sess_data = loader.load_subject_exercise_session(selected_subject, selected_session_type)
-            except Exception as e:
-                st.sidebar.error(f"Error loading session: {e}")
-        else:
-            sess_data = generate_synthetic_session(duration_s=300.0, stress_mode=(selected_session_type == "STRESS"))
-    elif input_mode.startswith("Mode B"):
-        sess_data = generate_synthetic_session(duration_s=300.0, stress_mode=(selected_session_type == "STRESS"))
+        try:
+            if selected_session_type == "STRESS":
+                sess_data = loader.load_subject_stress_session(selected_subject)
+            else:
+                sess_data = loader.load_subject_exercise_session(selected_subject, selected_session_type)
+        except Exception as e:
+            st.sidebar.error(f"Error loading session: {e}")
+            st.stop()
     else:
-        # Fallback to synthetic
-        sess_data = generate_synthetic_session(duration_s=300.0, stress_mode=True)
+        sess_data = generate_synthetic_session(duration_s=300.0, stress_mode=(selected_session_type == "STRESS"))
 
-    if sess_data is not None:
-        st.session_state["adapter"] = ReplaySensorAdapter(
-            eda_signal=sess_data["eda_signal"],
-            bvp_signal=sess_data["bvp_signal"],
-            eda_fs=sess_data["eda_fs"],
-            bvp_fs=sess_data["bvp_fs"],
-            window_len_s=30.0,
-            step_s=replay_step
-        )
-        st.session_state["current_session_key"] = session_key_tracker
-        st.session_state["sess_data"] = sess_data
-        st.session_state["replay_step_count"] = 0
+    st.session_state["adapter"] = ReplaySensorAdapter(
+        eda_signal=sess_data["eda_signal"],
+        bvp_signal=sess_data["bvp_signal"],
+        eda_fs=sess_data["eda_fs"],
+        bvp_fs=sess_data["bvp_fs"],
+        window_len_s=30.0,
+        step_s=replay_step
+    )
+    st.session_state["current_session_key"] = session_key_tracker
+    st.session_state["sess_data"] = sess_data
+    st.session_state["replay_step_count"] = 0
 
 adapter = st.session_state.get("adapter")
 
@@ -261,7 +264,7 @@ with col_think:
                 except Exception as e:
                     st.caption(f"Checkpoint evaluation error: {e}")
             else:
-                st.caption(f"ℹ️ Pre-trained checkpoint `deploy_RF_{sensor_key}.pkl` not found in `results/checkpoints/`. Using standard baseline heuristic.")
+                st.caption(f"Checkpoint `deploy_RF_{sensor_key}.pkl` is unavailable in `results/checkpoints/`.")
         elif selected_model_type == "Majority":
             pred_label = "REST"
             confidence = 0.67
@@ -278,6 +281,8 @@ with col_think:
                 confidence = 0.82
 
         t_infer_latency = (time.time() - t_infer_start) * 1000.0
+        if not ckpt_loaded:
+            st.info("Illustrative output. No trained model was run for this result.")
 
         # State Card
         if pred_label == "STRESS":
@@ -406,6 +411,5 @@ with st.expander("🔬 Research Extension: ACC-Aware & Similarity-Aware Contextu
 
 st.markdown("---")
 st.caption(
-    "Verified Scientific Demonstration: Uses real PhysioNet benchmark recordings. "
-    "Replay strictly executes sliding window buffer and model inference. Physical EmotiBit validation pending."
+    "The research results above come from the separate benchmark evaluation."
 )
