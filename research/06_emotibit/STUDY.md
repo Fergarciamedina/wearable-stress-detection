@@ -22,7 +22,7 @@ If several EmotiBits respond, use **Connection settings** to enter the device ID
 
 The Python receiver uses the manufacturer's UDP `HE` / `HH` discovery on port 3131 and `EC` connection request. The device opens a TCP control connection to the host and sends data to its advertised UDP port. The host keeps the session alive using `PN`. It preserves the device clock and original packet tags for CSV replay. BrainFlow also supports direct streaming from this device. The dashboard uses the packet protocol directly so its recordings can preserve the original packet timestamps. [Firmware Wi-Fi protocol](https://github.com/EmotiBit/EmotiBit_FeatherWing/blob/master/EmotiBitWiFi.cpp#L294-L376) · [BrainFlow EmotiBit support](https://brainflow.readthedocs.io/en/stable/SupportedBoards.html#emotibit)
 
-Verified with the physical MD-V5 running stock firmware **1.14.0** on macOS. Direct streaming received `EA`, `PI`, `PG`, `PR`, `AX`, `AY`, and `AZ` with Oscilloscope closed. A Streamlit check rendered the three plots, wrote a local CSV, and resumed writing to that file after closing the TCP control connection. Live inference uses the existing experimental EDA model once it has a usable window.
+Verified with the physical MD-V5 running stock firmware **1.14.0** on macOS. Direct streaming received `EA`, `PI`, `PG`, `PR`, `AX`, `AY`, and `AZ` with Oscilloscope closed. A Streamlit check rendered the three plots, wrote a local CSV, and resumed writing to that file after closing the TCP control connection. Live automatically shows a stress estimate once it has a usable 30-second window. See [dashboard outputs and personal evaluation](DASHBOARD.md) for the movement check and ACT comparison.
 
 ### Save and replay
 

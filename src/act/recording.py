@@ -21,7 +21,9 @@ class Recording:
         self.events = []
         self.packet_count = 0
         self.bytes_written = 0
+        self.first_ms = None
         self.last_ms = None
+        self.last_assessment_ms = None
 
     def append(self, packets):
         if not packets:
@@ -29,6 +31,8 @@ class Recording:
         self.signal_writer.writerows(packet.row for packet in packets)
         self.signal_file.flush()
         self.packet_count += len(packets)
+        if self.first_ms is None:
+            self.first_ms = min(packet.end_ms for packet in packets)
         self.last_ms = max(self.last_ms or 0, max(packet.end_ms for packet in packets))
         self.bytes_written = self.signal_file.tell()
 
@@ -43,6 +47,37 @@ class Recording:
                 writer.writerow(("emotibit_timestamp_ms", "phase"))
             writer.writerow(event)
         self.events.append(event)
+
+    def append_assessment(self, result, end_ms, stride_s):
+        if self.first_ms is None or end_ms - self.first_ms < 30_000:
+            return
+        if self.last_assessment_ms is not None and end_ms - self.last_assessment_ms < stride_s * 1000:
+            return
+        phase = next((phase for stamp, phase in reversed(self.events) if stamp <= end_ms - 30_000), "")
+        if any(end_ms - 30_000 < stamp < end_ms for stamp, _ in self.events) or phase == "END":
+            phase = ""
+        self.sidecar("predictions", {
+            "window_end_ms": end_ms, "phase": phase, "state": result.state,
+            "stress_score": result.score, "base_label": result.binary, "h1_label": result.h1,
+            "h2_label": result.h2, "fusion_label": result.fusion,
+        })
+        self.last_assessment_ms = end_ms
+
+    def append_rating(self, rating):
+        if self.last_ms is not None:
+            self.sidecar("ratings", {
+                "emotibit_timestamp_ms": self.last_ms,
+                "phase": self.events[-1][1] if self.events else "",
+                "reported_stress_1_to_5": rating,
+            })
+
+    def sidecar(self, suffix, row):
+        path = self.path.with_name(f"{self.path.stem}_{suffix}.csv")
+        with path.open("a", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=row)
+            if stream.tell() == 0:
+                writer.writeheader()
+            writer.writerow(row)
 
     def close(self):
         self.signal_file.close()

@@ -11,6 +11,7 @@ import time
 
 import numpy as np
 
+from src.act.assessment import STRIDE_SECONDS
 from src.act.direct_wifi import DirectWifiInput
 from src.act.live_transport import AUTO, DIRECT, UDP_ENDPOINT, USB, WIFI, UdpInput, UsbInput
 from src.act.recording import Recording
@@ -144,6 +145,7 @@ class LiveReceiver:
         self.worker = None
         self.last_view = time.monotonic()
         self.closed = False
+        self.view_latest = self.view_origin = None
 
     def start_background(self, rates):
         self.worker = Thread(target=self.run, args=(dict(rates),), name="emotibit-receiver", daemon=True)
@@ -173,8 +175,8 @@ class LiveReceiver:
             self.last_view = time.monotonic()
             if self.worker is None:
                 self.ingest(rates)
-            last = self.latest_ms
-            origin = self.origin_ms
+            last = self.view_latest = self.latest_ms
+            origin = self.view_origin = self.origin_ms
             packets = [packet for packet in self.packets if packet.end_ms >= last - 45000]
         return packet_channels(packets, rates, origin)
 
@@ -269,6 +271,16 @@ class LiveReceiver:
         with self.lock:
             if self.capture and not self.closed and not self.capture_stopped and self.ready_to_record:
                 self.capture.mark(phase)
+
+    def record_assessment(self, result):
+        with self.lock:
+            if self.capture is not None and not self.capture_stopped and self.view_latest is not None:
+                self.capture.append_assessment(result, self.view_latest, STRIDE_SECONDS)
+
+    def record_rating(self, rating):
+        with self.lock:
+            if self.capture is not None and not self.capture_stopped:
+                self.capture.append_rating(rating)
 
     def finish_capture(self):
         with self.lock:

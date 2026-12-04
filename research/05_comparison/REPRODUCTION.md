@@ -19,6 +19,7 @@ python -m unittest discover tests
 make audit PYTHON=python
 make train PYTHON=python
 make context PYTHON=python
+python research/05_comparison/export_dashboard_context.py
 make figures PYTHON=python
 make demo PYTHON=python
 ```
@@ -34,3 +35,5 @@ The factorial run trains 3 models × 3 signal sets with seeds 42, 123 and 999. I
 The contextualization runner writes `results/research/comparison/`. If only the recorded aggregate scores are needed, they are already in [results/](results/README.md).
 
 Use a native installation of the dashboard for live EmotiBit on macOS. Docker Compose can show PhysioNet and replay CSV locally. The default Docker network does not expose the host LAN discovery and inbound device connection needed for native acquisition on macOS.
+
+The dashboard context export fits H1 and H2 on the full eligible public cohort for deployment replay and personal transfer. Its checkpoint is independent of the held-out fold metrics. Its ACC threshold uses the public sensor scale and is exploratory on EmotiBit.
