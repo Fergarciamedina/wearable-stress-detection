@@ -1,0 +1,19 @@
+# Public comparison of the base Random Forest, H1, H2, and their fusion.
+sensor_set: EDA+PPG
+seed: 42
+window:
+  length_seconds: 30.0
+  stride_seconds: 15.0
+random_forest:
+  n_estimators: 100
+  max_depth: 8
+  min_samples_split: 4
+  class_weight: balanced
+  n_jobs: -1
+movement_gate:
+  sample_rate_hz: 32.0
+  calibration_percentile: 25.0
+similarity:
+  neighbors: 7
+  exercise_fraction_threshold: 0.40
+  stress_fraction_threshold: 0.15

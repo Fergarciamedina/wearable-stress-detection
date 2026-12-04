@@ -31,3 +31,5 @@ joblib>=1.3             # Save/load sklearn models
 
 # Optional: bootstrap CI
 # bootstrapped          # https://github.com/facebookincubator/bootstrapped
+
+PyYAML>=6.0  # Research run configurations

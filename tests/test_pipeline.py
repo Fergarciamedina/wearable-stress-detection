@@ -25,9 +25,9 @@ from src.preprocessing.filters import filter_eda, decompose_eda, filter_bvp
 from src.preprocessing.segmentation import WindowSegmenter
 from src.features.feature_extractor import FeatureExtractor
 from src.models.tensor_builder import TensorBuilder
-from src.models.cnn1d import Small1DCNN
-from src.models.baseline import MajorityBaselineClassifier
-from src.models.random_forest import StressRandomForest
+from src.m02_cnn1d.model import Small1DCNN
+from src.m00_majority.model import MajorityBaselineClassifier
+from src.m01_random_forest.model import StressRandomForest
 from src.evaluation.splits import generate_loso_manifest
 from src.evaluation.metrics import compute_binary_metrics, compute_exercise_far
 from src.act.act_evaluator import DeterministicRuleAct

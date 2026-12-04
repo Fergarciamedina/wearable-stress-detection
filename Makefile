@@ -9,19 +9,19 @@ test:
 	$(PYTHON) -m unittest discover tests
 
 audit:
-	$(PYTHON) -m research.benchmark.data_audit
+	$(PYTHON) research/05_comparison/data_audit.py
 
 train:
-	$(PYTHON) -m research.benchmark.run_experiments
+	$(PYTHON) research/05_comparison/run_experiments.py
 
 context:
-	$(PYTHON) -m research.run_research_experiments
+	$(PYTHON) research/05_comparison/run_research_experiments.py
 
 figures:
-	$(PYTHON) -m research.benchmark.generate_figures
+	$(PYTHON) research/05_comparison/generate_figures.py
 
 demo:
 	$(PYTHON) -m streamlit run src/act/dashboard.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
 
 act-evaluate:
-	$(PYTHON) -m research.benchmark.run_act_eval
+	$(PYTHON) research/05_comparison/run_act_eval.py

@@ -70,8 +70,11 @@ archive/
 reports/
 
 # Published aggregate benchmark tables
-!/research/results/
-/research/results/*
-!/research/results/physionet_factorial.csv
-!/research/results/movement_context.csv
-!/research/results/README.md
+!/research/05_comparison/results/
+/research/05_comparison/results/*
+!/research/05_comparison/results/physionet_factorial.csv
+!/research/05_comparison/results/movement_context.csv
+!/research/05_comparison/results/README.md
+
+# Raw and derived data staged locally
+/research/data/sources/

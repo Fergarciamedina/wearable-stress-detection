@@ -25,15 +25,15 @@ for _root in [_here.parent, _here.parent.parent]:
             sys.path.insert(0, str(_root))
         break
 
-from research.acc_aware.acc_features import (
+from src.m03_movement_gate.acc_features import (
     extract_acc_features,
     ACC_FEATURE_NAMES,
     _N_FEATURES,
 )
-from research.acc_aware.movement_context import MovementContextualizer
-from research.similarity_aware.knn_retrieval import PhysiologicalKNN
-from research.similarity_aware.similarity_context import SimilarityContextualizer
-from research.fusion.fusion_policy import FusionPolicy, EXPERIMENT_CONFIGS
+from src.m03_movement_gate.movement_context import MovementContextualizer
+from src.m04_similarity_retrieval.knn_retrieval import PhysiologicalKNN
+from src.m04_similarity_retrieval.similarity_context import SimilarityContextualizer
+from src.evaluation.fusion_policy import FusionPolicy, EXPERIMENT_CONFIGS
 
 
 # ---------------------------------------------------------------------------

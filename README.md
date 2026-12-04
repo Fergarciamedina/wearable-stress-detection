@@ -17,16 +17,31 @@ python -m pip install -r requirements.txt
 make demo PYTHON=python
 ```
 
-Open [the local dashboard](http://127.0.0.1:8501). The saved PhysioNet test results are included in the repository. Signal replay requires the dataset, and stress scores require the locally trained checkpoints. Follow the [reproduction guide](research/REPRODUCTION.md) and the [EmotiBit guide](research/EMOTIBIT.md).
+Open [the local dashboard](http://127.0.0.1:8501). The saved PhysioNet test results are included in the repository. Signal replay requires the dataset, and stress scores require the locally trained checkpoints. Follow the [reproduction guide](research/05_comparison/REPRODUCTION.md) and the [EmotiBit guide](research/06_emotibit/STUDY.md).
 
 ## Repository map
 
-| Path | Contents |
-| --- | --- |
-| [src/](src/CODE_GUIDE.md) | Reusable loading, windowing, features, model definitions and the Streamlit dashboard |
-| [research/](research/README.md) | Reproduction commands, dataset provenance, benchmark runners, movement context experiment, aggregate results and collection protocol |
-| [tests/](tests/README.md) | Pipeline and research checks |
+```text
+src/                            Reusable implementation
+  m00_majority/
+  m01_random_forest/
+  m02_cnn1d/
+  m03_movement_gate/
+  m04_similarity_retrieval/
+  act/                          Dashboard and EmotiBit integration
+research/                       Studies and reproduction
+  00_majority/ ... 04_similarity_retrieval/
+  05_comparison/
+    configs/                    YAML run settings
+    results/                    Published public metrics
+    architecture/               Pipeline diagrams
+  06_emotibit/                   Wireless demo and collection protocol
+  data/                         Dataset provenance and reference notebook
+tests/                          Verification suite
+```
 
-The [recorded benchmark](research/results/README.md) uses leave-one-participant-out validation on 34 paired participants. The saved exercise false alarm rate measures how many exercise windows the binary model labelled as stress. The highest mean subject Macro-F1 in the factorial benchmark was **0.653** for Random Forest with EDA + PPG. EmotiBit plots all three signal types. Its optional stress score currently uses EDA only and is an exploratory transfer from Empatica E4. The personal test requires labelled EmotiBit recordings.
+[Code catalog](src/CODE_CATALOG.md) · [Research catalog](research/RESEARCH_CATALOG.md) · [Tests](tests/README.md)
 
-Recordings, event files, raw datasets and model checkpoints are kept outside version control. See the [dataset citation](research/reference/CITATION.md).
+The [recorded benchmark](research/05_comparison/results/README.md) uses leave-one-participant-out validation on 34 paired participants. The saved exercise false alarm rate measures how many exercise windows the binary model labelled as stress. The highest mean subject Macro-F1 in the factorial benchmark was **0.653** for Random Forest with EDA + PPG. EmotiBit plots all three signal types. Its optional stress score currently uses EDA only and is an exploratory transfer from Empatica E4. The personal test requires labelled EmotiBit recordings.
+
+Recordings, event files, raw datasets and model checkpoints are kept outside version control. See the [dataset citation](research/data/CITATION.md).

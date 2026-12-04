@@ -93,7 +93,7 @@ def load_public(root, subject, activity):
 
 def public_mode():
     st.header("PhysioNet benchmark")
-    metrics = default_config.code_dir / "research/results/physionet_factorial.csv"
+    metrics = default_config.code_dir / "research/05_comparison/results/physionet_factorial.csv"
     with st.expander("Held-out results · leave one participant out", expanded=True):
         data = pd.read_csv(metrics)
         selected = data.groupby(["model", "sensor_config"], as_index=False)[

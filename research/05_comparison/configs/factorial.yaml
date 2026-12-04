@@ -1,0 +1,8 @@
+# Public stress classification and exercise false-alarm benchmark.
+models: [Majority, RandomForest, 1D-CNN]
+sensor_sets: [EDA, PPG, EDA+PPG]
+seeds: [42, 123, 999]
+window:
+  length_seconds: 30.0
+  stride_seconds: 15.0
+cnn_sample_rate_hz: 16.0

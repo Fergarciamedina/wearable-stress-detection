@@ -37,7 +37,8 @@ class ProjectConfig:
         # 3. Canonical Subdirectories
         self.raw_data_dir = self.data_dir / "public" / "raw" / "DS1_Hongn_Stress_Exercise"
         self.splits_dir = self.data_dir / "public" / "splits"
-        self.results_dir = self.data_dir / "results"
+        results_path = os.environ.get("WEARABLE_RESULTS_DIR")
+        self.results_dir = Path(results_path).resolve() if results_path else self.data_dir / "results"
         self.metrics_dir = self.results_dir / "metrics"
         self.checkpoints_dir = self.results_dir / "checkpoints"
         self.figures_dir = self.results_dir / "figures"
