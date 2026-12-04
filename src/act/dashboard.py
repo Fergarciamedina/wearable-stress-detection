@@ -12,6 +12,7 @@ import streamlit as st
 
 from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
+from src.act.live_transport import AUTO, USB, WIFI, usb_ports
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, predict, window_at
 from src.config import default_config
 from src.preprocessing.signal_loader import SignalLoader
@@ -180,7 +181,7 @@ def live_protocol(receiver, phases, receiving):
 
         completed = bool(receiver.events and receiver.events[-1][1] == "END")
         if completed:
-            st.success("Session marked complete. Save the recording below.")
+            st.success("Session marked complete. Stop the recording below.")
             return
 
         index = len(receiver.events)
@@ -200,72 +201,105 @@ def live_protocol(receiver, phases, receiving):
 
         next_phase = phases[index] if index < len(phases) else None
         label = f"Start {next_phase.title.lower()}" if next_phase else "Finish session"
-        if st.button(label, disabled=not receiving or not receiver.capture or receiver.capture_stopped):
-            receiver.mark(next_phase.label if next_phase else "END")
-            st.rerun()
+        if st.button(label, disabled=not receiver.ready_to_record or receiver.capture_stopped):
+            if mark_phase(receiver, next_phase.label if next_phase else "END"):
+                st.rerun()
+
+
+def mark_phase(receiver, label):
+    try:
+        receiver.mark(label)
+    except OSError as exc:
+        st.error(f"Could not save the phase marker: {exc}")
+        return False
+    return True
 
 
 def live_mode(rates, show_prediction):
     st.header("Live EmotiBit")
-    st.caption("In Oscilloscope select the EmotiBit, then enable Output List → UDP.")
     receiver = st.session_state.get("receiver")
+    transport = st.selectbox("Connection", (AUTO, USB, WIFI), key="live_transport",
+                             disabled=receiver is not None)
     plan = st.selectbox("Recording protocol", (*PROTOCOLS, "Manual markers"), key="live_protocol_choice",
                         disabled=receiver is not None and receiver.capture is not None)
     slug, phases = PROTOCOLS.get(plan, (None, ()))
+    if transport in (AUTO, WIFI):
+        st.caption("For Wi-Fi, select the EmotiBit in Oscilloscope and enable Output List → UDP.")
+    if transport in (AUTO, USB):
+        st.caption("USB needs a firmware stream with labelled sensor packets. The stock firmware uses serial for setup and diagnostics.")
     start, stop = st.columns(2)
-    if start.button("Start UDP receiver", disabled=receiver is not None):
+    if start.button("Start receiver", disabled=receiver is not None):
         try:
-            st.session_state.receiver = LiveReceiver()
+            st.session_state.receiver = LiveReceiver(mode=transport)
         except OSError as exc:
-            st.error(f"Could not listen on 127.0.0.1:12346: {exc}")
+            st.error(f"Could not start the receiver: {exc}")
         else:
             st.rerun()
-    if stop.button("Stop UDP receiver", disabled=receiver is None or receiver.capture is not None):
+    if stop.button("Stop receiver", disabled=receiver is None or receiver.capture is not None):
         receiver.close()
         st.session_state.pop("receiver")
         st.rerun()
     if receiver is None:
+        st.caption("USB serial port detected." if usb_ports() else "USB serial port not detected.")
         live_protocol(None, phases, False)
         return
 
     @st.fragment(run_every=1.0)
     def refresh_live():
         channels = receiver.poll(rates)
-        status = receiver.status
-        st.write(status)
-        receiving = status == "Receiving EmotiBit packets"
+        receiving = receiver.status == "Receiving EmotiBit packets"
+        usb = receiver.inputs.get(USB)
+        usb_state = "USB serial port detected" if usb_ports() else "USB serial port not detected"
+        st.caption(usb_state)
+        if usb and usb.error and usb_ports():
+            st.caption(usb.error)
+        for source in receiver.inputs:
+            tags = sorted(receiver.active_tags(source))
+            st.caption(f"{source} · {', '.join(tags) if tags else 'waiting for sensor packets'}")
+        for source, error in receiver.errors.items():
+            st.warning(f"{source}: {error}")
+        if receiver.source:
+            detail = " · partial signal set" if receiving and not receiver.ready_to_record else ""
+            st.info(f"{receiver.status} · {receiver.source}{detail}")
+        else:
+            st.info(receiver.status)
+
         live_protocol(receiver, phases, receiving)
         if channels and receiving:
             end = (receiver.latest_ms - receiver.origin_ms) / 1000 + 1e-7
             plot_signals(channels, end, WINDOW_SECONDS)
             if show_prediction:
                 inference(channels, rates, end, "EDA", experimental=True)
-        st.subheader("Save a local recording")
+
+        st.subheader("Local CSV recording")
+        st.caption("The CSV is written while this page is open. Start when EDA, PPG and all three accelerometer axes are arriving.")
         if receiver.capture is None:
-            if st.button("Start CSV capture", disabled=not receiving):
-                receiver.start_capture()
-                st.rerun()
+            if st.button("Start CSV capture", disabled=not receiver.ready_to_record):
+                try:
+                    receiver.start_capture(default_config.data_dir / "personal/raw", protocol=slug)
+                except (OSError, ValueError) as exc:
+                    st.error(f"Could not start recording: {exc}")
+                else:
+                    st.rerun()
         else:
-            st.caption(f"{len(receiver.capture):,} packets captured")
-            if receiver.capture_stopped:
-                st.warning("Capture reached its limit or the device clock restarted. Save the captured segment.")
+            capture = receiver.capture
+            st.caption(f"{capture.path.name} · {capture.packet_count:,} packets · {capture.bytes_written / 1000:,.1f} kB written")
+            if receiver.capture_error:
+                st.warning(receiver.capture_error)
             if not phases:
                 phase = st.selectbox("Session event", PHASES)
-                if st.button("Mark event", disabled=not receiving or not receiver.capture or receiver.capture_stopped):
-                    receiver.mark(phase)
-                    st.caption(f"Marked {phase}.")
-            if st.button("Stop and save local CSV", disabled=not receiver.capture):
+                if st.button("Mark event", disabled=not receiver.ready_to_record or receiver.capture_stopped):
+                    if mark_phase(receiver, phase):
+                        st.caption(f"Marked {phase}.")
+            if st.button("Stop CSV capture"):
                 try:
-                    path = receiver.save_capture(default_config.data_dir / "personal/raw", protocol=slug)
+                    path = receiver.finish_capture()
                 except OSError as exc:
-                    st.error(f"Could not save the capture: {exc}")
+                    st.error(f"Could not finish the capture: {exc}")
                 else:
                     st.session_state.saved_capture = path.name
                     st.rerun()
-            if st.button("Discard capture"):
-                receiver.capture = None
-                st.rerun()
-        if "saved_capture" in st.session_state:
+        if receiver.capture is None and "saved_capture" in st.session_state:
             st.success(f"Saved under data/personal/raw: {st.session_state.saved_capture}")
 
     refresh_live()
@@ -274,7 +308,7 @@ def live_mode(rates, show_prediction):
 receiver = st.session_state.get("receiver")
 if receiver is not None and mode != "EmotiBit Live":
     if receiver.capture is not None:
-        st.warning("Finish or discard the active capture in EmotiBit Live before changing source.")
+        st.warning("Stop the active CSV capture in EmotiBit Live before changing source.")
         st.stop()
     receiver.close()
     st.session_state.pop("receiver")

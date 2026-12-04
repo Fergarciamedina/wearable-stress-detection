@@ -2,21 +2,19 @@
 
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import csv
 import io
 from itertools import chain
 from math import isfinite
-from pathlib import Path
-import socket
-import tempfile
 import time
 
 import numpy as np
 
+from src.act.live_transport import AUTO, UDP_ENDPOINT, USB, WIFI, UdpInput, UsbInput
+from src.act.recording import Recording
+
 
 STOCK_RATES = {"EA": 15.0, **dict.fromkeys(("PI", "PG", "PR", "AX", "AY", "AZ"), 25.0)}
-UDP_ENDPOINT = ("127.0.0.1", 12346)
 PHASES = ("REST", "STRESS_TASK", "RECOVERY", "EXERCISE", "END")
 
 
@@ -120,85 +118,119 @@ def packet_channels(packets, rates, origin_ms=None):
 
 
 class LiveReceiver:
-    """Drain the local Oscilloscope UDP output on each dashboard refresh."""
+    """Prefer complete USB data and keep each recording on a single transport."""
 
-    def __init__(self, endpoint=UDP_ENDPOINT):
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            self.socket.bind(endpoint)
-            self.socket.setblocking(False)
-        except OSError:
-            self.socket.close()
-            raise
+    def __init__(self, endpoint=UDP_ENDPOINT, *, mode=WIFI):
+        self.inputs = {}
+        self.errors = {}
+        if mode in (AUTO, USB):
+            self.inputs[USB] = UsbInput()
+        if mode in (AUTO, WIFI):
+            try:
+                self.inputs[WIFI] = UdpInput(endpoint)
+            except OSError as exc:
+                if mode == WIFI:
+                    raise
+                self.errors[WIFI] = str(exc)
+        self.recent = {name: {} for name in self.inputs}
+        self.source = None
         self.packets = deque(maxlen=9000)
-        self.last_received = None
         self.latest_ms = None
         self.origin_ms = None
         self.capture = None
         self.capture_stopped = False
-        self.events = []
+        self.capture_error = None
+
+    @staticmethod
+    def has_signals(tags):
+        return {"EA", "AX", "AY", "AZ"} <= tags and bool(tags & {"PI", "PG", "PR"})
+
+    def active_tags(self, name, now=None):
+        now = time.monotonic() if now is None else now
+        return {tag for tag, stamp in self.recent.get(name, {}).items() if now - stamp < 4}
 
     def poll(self, rates):
-        for _ in range(1024):
-            try:
-                payload = self.socket.recv(65535)
-            except BlockingIOError:
-                break
-            for line in payload.decode("ascii", errors="replace").splitlines():
-                packet = decode_row(line.split(","))
-                if packet is None:
+        now = time.monotonic()
+        batches = {}
+        for name, source in self.inputs.items():
+            batch = []
+            for line in source.lines():
+                try:
+                    row = line.decode("ascii").strip().split(",")
+                except UnicodeDecodeError:
                     continue
-                if self.latest_ms is not None and packet.end_ms < self.latest_ms - 5000:
-                    # A new device clock cannot share the previous rolling window.
-                    self.packets.clear()
-                    self.latest_ms = None
-                    self.origin_ms = None
-                    self.capture_stopped = self.capture is not None
-                if self.origin_ms is None:
-                    self.origin_ms = packet.end_ms - (len(packet.values) - 1) * 1000 / rates[packet.tag]
-                self.packets.append(packet)
-                self.latest_ms = max(self.latest_ms or 0, packet.end_ms)
-                self.last_received = time.monotonic()
-                if self.capture is not None and not self.capture_stopped:
-                    self.capture.append(packet)
-                    self.capture_stopped = len(self.capture) >= 150_000
-        return packet_channels(self.packets, rates, self.origin_ms)
+                packet = decode_row(row)
+                if packet is not None:
+                    batch.append(packet)
+                    self.recent[name][packet.tag] = now
+            batches[name] = batch
+
+        if self.capture is None:
+            ready = [name for name in self.inputs if self.has_signals(self.active_tags(name, now))]
+            available = [name for name in self.inputs if self.active_tags(name, now)]
+            source = next(iter(ready or available), self.source)
+            if source != self.source:
+                self.packets.clear()
+                self.latest_ms = self.origin_ms = None
+                self.source = source
+
+        accepted = []
+        for packet in batches.get(self.source, ()):
+            if self.latest_ms is not None and packet.end_ms < self.latest_ms - 5000:
+                self.packets.clear()
+                self.latest_ms = self.origin_ms = None
+                if self.capture is not None:
+                    self.capture_stopped = True
+                    self.capture_error = "The device clock restarted. Finish this file and start a new recording."
+            if self.origin_ms is None:
+                self.origin_ms = packet.end_ms - (len(packet.values) - 1) * 1000 / rates[packet.tag]
+            self.packets.append(packet)
+            self.latest_ms = max(self.latest_ms or 0, packet.end_ms)
+            if self.capture is not None and not self.capture_stopped:
+                accepted.append(packet)
+        if self.capture is not None:
+            try:
+                self.capture.append(accepted)
+            except OSError as exc:
+                self.capture_stopped = True
+                self.capture_error = f"Could not write the recording: {exc.strerror or exc}"
+        recent_packets = (packet for packet in self.packets if packet.end_ms >= self.latest_ms - 45000)
+        return packet_channels(list(recent_packets), rates, self.origin_ms)
 
     @property
     def status(self):
-        if self.last_received is None:
-            return "Waiting for EmotiBit packets"
-        return "Receiving EmotiBit packets" if time.monotonic() - self.last_received < 4 else "Stream paused or disconnected"
+        if self.active_tags(self.source):
+            return "Receiving EmotiBit packets"
+        return "Waiting for EmotiBit packets" if self.source is None else "Stream paused or disconnected"
+
+    @property
+    def ready_to_record(self):
+        return self.has_signals(self.active_tags(self.source))
+
+    @property
+    def events(self):
+        return self.capture.events if self.capture else []
 
     def close(self):
-        self.socket.close()
+        if self.capture is not None:
+            self.capture.close()
+        for source in self.inputs.values():
+            source.close()
 
-    def start_capture(self):
-        self.capture = []
+    def start_capture(self, directory, protocol=None):
+        if not self.ready_to_record:
+            raise ValueError("Wait for EDA, PPG and all three accelerometer axes.")
+        self.capture = Recording(directory, "usb" if self.source == USB else "wifi", protocol)
         self.capture_stopped = False
-        self.events.clear()
+        self.capture_error = None
 
     def mark(self, phase):
-        if self.capture and not self.capture_stopped:
-            self.events.append((self.latest_ms, phase))
+        if self.capture and not self.capture_stopped and self.ready_to_record:
+            self.capture.mark(phase)
 
-    def save_capture(self, directory, *, protocol=None):
-        if not self.capture:
-            raise ValueError("The capture contains no signal packets.")
-        directory = Path(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        prefix = f"emotibit-{protocol}-{stamp}-" if protocol else f"emotibit-{stamp}-"
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=directory,
-                                         prefix=prefix, suffix=".csv", delete=False) as stream:
-            capture_path = Path(stream.name)
-            csv.writer(stream).writerows(packet.row for packet in self.capture)
-        if self.events:
-            events_path = capture_path.with_name(capture_path.stem + "_events.csv")
-            with events_path.open("x", encoding="utf-8", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(("emotibit_timestamp_ms", "phase"))
-                writer.writerows(self.events)
+    def finish_capture(self):
+        path = self.capture.close()
         self.capture = None
         self.capture_stopped = False
-        return capture_path
+        self.capture_error = None
+        return path

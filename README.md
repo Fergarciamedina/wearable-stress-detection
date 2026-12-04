@@ -8,7 +8,7 @@ This project measures how the choice of wrist signals affects stress detection a
 | --- | --- |
 | **PhysioNet** | Held-out benchmark results by model and signal set. With the original dataset, replay a stress, aerobic or anaerobic session and inspect the recorded activity and deployment model output. |
 | **EmotiBit CSV** | Replay a raw EmotiBit recording or a set of DataParser channel CSVs. View skin conductance (EDA), optical pulse (PPG) and accelerometer axes (ACC), with optional session event markers. |
-| **EmotiBit Live** | Receive those signals from Oscilloscope on the same Mac. Follow a timed mental arithmetic, Stroop or exercise pilot and save its signals and phase markers locally. |
+| **EmotiBit Live** | Detect USB and Wi-Fi inputs, show the selected source, and guide timed recording. Write signal CSVs as packets arrive. |
 
 ```sh
 python3.11 -m venv .venv
@@ -17,7 +17,7 @@ python -m pip install -r requirements.txt
 make demo PYTHON=python
 ```
 
-Open [the local dashboard](http://127.0.0.1:8501). The saved PhysioNet test results are included in the repository. Signal replay requires the dataset, and stress scores require the locally trained checkpoints. Follow the [reproduction guide](research/05_comparison/REPRODUCTION.md) and the [EmotiBit guide](research/06_emotibit/STUDY.md).
+Open [the local dashboard](http://127.0.0.1:8501). The saved PhysioNet test results are included in the repository. Signal replay requires the dataset, and stress scores require the locally trained checkpoints. Follow the [reproduction guide](research/05_comparison/REPRODUCTION.md) and the [EmotiBit guide](research/06_emotibit/STUDY.md). The [storage estimate](research/06_emotibit/CSV_STORAGE.md) is about 9–15 MB per hour for the dashboard packet CSV.
 
 ## Repository map
 
