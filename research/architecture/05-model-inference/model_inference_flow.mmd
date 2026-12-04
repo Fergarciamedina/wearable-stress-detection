@@ -1,0 +1,6 @@
+flowchart TD
+    Start[Select dashboard source] --> Input[Read recorded files or receive UDP]
+    Input --> Display[Show available signal channels]
+    Display --> Check{Checkpoint and sufficient input?}
+    Check -->|Yes| Prediction[Show experimental or deployment score]
+    Check -->|No| Waiting[Show input status]

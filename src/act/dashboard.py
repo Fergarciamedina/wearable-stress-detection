@@ -1,415 +1,241 @@
-"""
-Streamlit Sense–Think–Act & Chronological Replay Demonstrator
-COEN 6322: AI for Wearable Health Applications, Fall 2026
-Author: Open-Source Contributor
+"""Streamlit application for PhysioNet replay, EmotiBit CSV, and live EmotiBit."""
 
-Features:
-- SENSE: Real-time biometric visualization (EDA, BVP/PPG).
-- THINK: Random Forest checkpoint inference and illustrative baseline/CNN outputs.
-- ACT: Side-by-side comparison of deterministic rules vs. LLM recommendations.
-- REPLAY: Authentic chronological replay of held-out PhysioNet sessions with step-by-step buffering.
-- Zero fake measurements; clearly labels mock vs. real hardware and models.
-"""
-
-import os
+from pathlib import Path
 import sys
-import time
-import json
-import pickle
-from datetime import datetime
+
+# Streamlit executes this file as a script.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-# Ensure project code path is in sys.path
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
-if os.path.join(PROJECT_ROOT, "code") not in sys.path:
-    sys.path.insert(0, os.path.join(PROJECT_ROOT, "code"))
-
-from src.preprocessing.signal_loader import SignalLoader
-from src.features.feature_extractor import FeatureExtractor
-from src.models.tensor_builder import TensorBuilder
-from src.act.sensor_adapter import ReplaySensorAdapter
-from src.act.act_evaluator import DeterministicRuleAct, LLMActAdapter
-
-st.set_page_config(
-    page_title="COEN 6322: Sense-Think-Act Wearable Stress Replay",
-    page_icon="⌚",
-    layout="wide"
-)
-
+from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
+from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, predict, window_at
 from src.config import default_config
-DATASET_ROOT = str(default_config.raw_data_dir)
-CHECKPOINTS_DIR = str(default_config.checkpoints_dir)
-LOGS_DIR = str(default_config.llm_logs_dir)
-os.makedirs(LOGS_DIR, exist_ok=True)
+from src.preprocessing.signal_loader import SignalLoader
 
 
-@st.cache_resource
-def get_loader():
-    return SignalLoader(DATASET_ROOT)
+st.set_page_config(page_title="Wearable Stress Lab", layout="wide")
+st.title("Wearable Stress Lab")
+mode = st.sidebar.radio("Signal source", ("PhysioNet", "EmotiBit CSV", "EmotiBit Live"))
+load_model = st.cache_resource(show_spinner=False)(load_checkpoint)
 
 
-@st.cache_resource
-def get_feature_extractor():
-    return FeatureExtractor(eda_fs=4.0, bvp_fs=64.0)
-
-
-@st.cache_resource
-def get_tensor_builder():
-    return TensorBuilder(target_fs=16.0, window_len_s=30.0)
-
-
-# Title & Header
-st.title("⌚ Sense–Think–Act Wearable Stress Demonstrator")
-st.markdown(
-    "**COEN 6322 — AI for Wearable Health Applications (Fall 2026)**  \n"
-    "*Research Project: Stress vs. Exercise in Wrist Wearables: Does the Model Ranking Depend on the Sensor Set?*  \n"
-    "**Researcher:** Research Team, Academic Research"
-)
-st.info(
-    "Choose a recorded PhysioNet session or a synthetic signal demonstration in the sidebar."
-)
-st.markdown("---")
-
-# Sidebar Configuration
-st.sidebar.header("🕹️ Control & Configuration")
-
-# Helper for synthetic data generation (clean demo without raw data required)
-def generate_synthetic_session(duration_s=300.0, stress_mode=True):
-    np.random.seed(42)
-    n_eda = int(duration_s * 4.0)
-    n_bvp = int(duration_s * 64.0)
-    t_eda = np.linspace(0, duration_s, n_eda)
-    t_bvp = np.linspace(0, duration_s, n_bvp)
-    
-    base_eda = 4.2 if stress_mode else 1.8
-    eda = base_eda + 0.4 * np.sin(2 * np.pi * 0.05 * t_eda) + np.random.normal(0, 0.05, n_eda)
-    eda = np.maximum(eda, 0.1)
-    
-    bpm = 105.0 if stress_mode else 68.0
-    f_hr = bpm / 60.0
-    bvp = np.sin(2 * np.pi * f_hr * t_bvp) + 0.3 * np.sin(4 * np.pi * f_hr * t_bvp) + np.random.normal(0, 0.08, n_bvp)
-    
-    return {
-        "eda_signal": eda,
-        "bvp_signal": bvp,
-        "eda_fs": 4.0,
-        "bvp_fs": 64.0,
-        "subject_id": "SYNTH_DEMO",
-        "session_type": "STRESS" if stress_mode else "REST"
-    }
-
-# 1. Mode Selection
-input_mode = st.sidebar.selectbox(
-    "Select Input Mode:",
-    [
-        "Mode A: PhysioNet Recorded Replay (Pre-recorded Benchmark)",
-        "Mode B: Synthetic Signal Demo (Zero Dataset Dependency)",
-        "Mode C: EmotiBit File Import (Local CSV)",
-        "Mode D: Live EmotiBit via Oscilloscope"
-    ]
-)
-
-if input_mode.startswith("Mode C"):
-    st.warning(
-        "EmotiBit CSV import is pending. Record locally with EmotiBit Oscilloscope "
-        "and export the recording with EmotiBit DataParser."
+def plot_signals(channels, end, duration):
+    ppg = next((tag for tag in ("PG", "PI", "PR") if tag in channels), None)
+    panes = st.columns(3)
+    groups = (
+        ("EDA · skin conductance (µS)", ("EA",)),
+        ("PPG · optical pulse" + (f" ({ppg})" if ppg else ""), (ppg,) if ppg else ()),
+        ("ACC · acceleration (g)", ("AX", "AY", "AZ")),
     )
-    st.stop()
-
-if input_mode.startswith("Mode D"):
-    st.warning(
-        "Live EmotiBit input is pending. Use EmotiBit Oscilloscope to view and record "
-        "the device's signals on the local Wi-Fi network."
-    )
-    st.stop()
-
-dataset_available = os.path.exists(DATASET_ROOT) and os.path.isdir(DATASET_ROOT)
-
-if input_mode.startswith("Mode A") and not dataset_available:
-    st.sidebar.error(f"⚠️ PhysioNet dataset root not found at `{DATASET_ROOT}`. Switch to 'Mode B: Synthetic Signal Demo' or configure `WEARABLE_DATA_DIR`.")
-    st.stop()
-
-# 2. Session & Subject Selector
-selected_subject = "S01"
-selected_session_type = "STRESS"
-
-if input_mode.startswith("Mode A"):
-    loader = get_loader()
-    available_subjects = [f"S{i:02d}" for i in range(1, 19) if i != 2] + [f"f{i:02d}" for i in range(1, 19) if i != 7]
-    selected_subject = st.sidebar.selectbox("Select Subject (PhysioNet):", available_subjects, index=0)
-    selected_session_type = st.sidebar.selectbox("Select Session Type:", ["STRESS", "AEROBIC", "ANAEROBIC"])
-elif input_mode.startswith("Mode B"):
-    synthetic_condition = st.sidebar.selectbox("Synthetic Physiological State:", ["Acute Stress (Tachycardia + EDA rise)", "Resting Baseline (Calm)"])
-    selected_session_type = "STRESS" if "Stress" in synthetic_condition else "REST"
-    selected_subject = "SYNTH_DEMO"
-
-# 3. Model & Sensor Selection
-selected_model_type = st.sidebar.selectbox("Select Model Architecture:", ["RandomForest", "1D-CNN", "Majority"])
-selected_sensor_config = st.sidebar.selectbox("Select Sensor Configuration:", ["EDA+PPG (Fusion)", "EDA", "PPG"])
-sensor_key = "EDA+PPG" if "Fusion" in selected_sensor_config else selected_sensor_config
-
-# 4. Replay Speed
-replay_step = st.sidebar.slider("Replay Window Stride (seconds):", min_value=1.0, max_value=10.0, value=5.0, step=1.0)
-
-# Initialize Session State
-session_key_tracker = f"{input_mode}_{selected_subject}_{selected_session_type}"
-if "adapter" not in st.session_state or st.session_state.get("current_session_key") != session_key_tracker:
-    if input_mode.startswith("Mode A"):
-        try:
-            if selected_session_type == "STRESS":
-                sess_data = loader.load_subject_stress_session(selected_subject)
-            else:
-                sess_data = loader.load_subject_exercise_session(selected_subject, selected_session_type)
-        except Exception as e:
-            st.sidebar.error(f"Error loading session: {e}")
-            st.stop()
-    else:
-        sess_data = generate_synthetic_session(duration_s=300.0, stress_mode=(selected_session_type == "STRESS"))
-
-    st.session_state["adapter"] = ReplaySensorAdapter(
-        eda_signal=sess_data["eda_signal"],
-        bvp_signal=sess_data["bvp_signal"],
-        eda_fs=sess_data["eda_fs"],
-        bvp_fs=sess_data["bvp_fs"],
-        window_len_s=30.0,
-        step_s=replay_step
-    )
-    st.session_state["current_session_key"] = session_key_tracker
-    st.session_state["sess_data"] = sess_data
-    st.session_state["replay_step_count"] = 0
-
-adapter = st.session_state.get("adapter")
-
-# Main Interface Layout
-col_ctrl1, col_ctrl2, col_ctrl3 = st.columns([1, 1, 2])
-with col_ctrl1:
-    btn_next = st.button("⏩ Advance Step", use_container_width=True)
-with col_ctrl2:
-    btn_reset = st.button("🔄 Reset Stream", use_container_width=True)
-
-if btn_reset and adapter:
-    adapter.reset()
-    st.session_state["replay_step_count"] = 0
-    st.rerun()
-
-# Advance Stream
-latest_win = None
-if adapter:
-    if btn_next or st.session_state.get("replay_step_count", 0) == 0:
-        latest_win = adapter.advance_by_step()
-        st.session_state["replay_step_count"] += 1
-    else:
-        latest_win = adapter.get_latest_window()
-
-# Three Column Architecture: SENSE - THINK - ACT
-col_sense, col_think, col_act = st.columns([1.2, 1.0, 1.2])
-
-# ==================== SENSE COLUMN ====================
-with col_sense:
-    st.subheader("📡 SENSE: Physiological Ingestion")
-    if latest_win is not None:
-        t_start_w = latest_win["window_start_s"]
-        t_end_w = latest_win["window_end_s"]
-        st.caption(f"Current Window: **{t_start_w:.1f}s — {t_end_w:.1f}s** (Buffer: 30s)")
-
-        # EDA Plot
-        eda_arr = latest_win["eda_window"]
-        eda_time = np.linspace(t_start_w, t_end_w, len(eda_arr))
-        df_eda = pd.DataFrame({"Time (s)": eda_time, "EDA (µS)": eda_arr})
-        st.line_chart(df_eda.set_index("Time (s)"), height=180)
-
-        # BVP Plot if available
-        bvp_arr = latest_win.get("bvp_window")
-        if bvp_arr is not None and len(bvp_arr) > 0:
-            bvp_time = np.linspace(t_start_w, t_end_w, len(bvp_arr))
-            df_bvp = pd.DataFrame({"Time (s)": bvp_time, "BVP / PPG (ADC)": bvp_arr})
-            st.line_chart(df_bvp.set_index("Time (s)"), height=180)
-        else:
-            st.info("PPG Signal: Channel not selected or unavailable.")
-    else:
-        st.warning("Buffering... Click 'Advance Step' to load the first 30-second window.")
-
-# ==================== THINK COLUMN ====================
-with col_think:
-    st.subheader("🧠 THINK: Inference & Context")
-    if latest_win is not None:
-        t_infer_start = time.time()
-        
-        # Load or mock model prediction
-        pred_label = "REST"
-        confidence = 0.85
-        prob_stress = 0.15
-
-        # Check for deployment checkpoint
-        ckpt_loaded = False
-        ckpt_rf_path = os.path.join(CHECKPOINTS_DIR, f"deploy_RF_{sensor_key}.pkl")
-        if selected_model_type == "RandomForest":
-            if os.path.exists(ckpt_rf_path):
-                try:
-                    with open(ckpt_rf_path, "rb") as f:
-                        ckpt_rf = pickle.load(f)
-                    rf_model = ckpt_rf["model"]
-                    rf_scaler = ckpt_rf["scaler"]
-                    extractor = get_feature_extractor()
-                    feat_vec = extractor.extract_features_for_sensor_config(latest_win, sensor_key)
-                    feat_scaled = rf_scaler.transform([feat_vec])
-                    pred = int(rf_model.predict(feat_scaled)[0])
-                    probs = rf_model.predict_proba(feat_scaled)[0]
-                    pred_label = "STRESS" if pred == 1 else "REST"
-                    prob_stress = float(probs[1]) if len(probs) > 1 else float(pred)
-                    confidence = float(np.max(probs)) if len(probs) > 1 else 0.85
-                    ckpt_loaded = True
-                except Exception as e:
-                    st.caption(f"Checkpoint evaluation error: {e}")
-            else:
-                st.caption(f"Checkpoint `deploy_RF_{sensor_key}.pkl` is unavailable in `results/checkpoints/`.")
-        elif selected_model_type == "Majority":
-            pred_label = "REST"
-            confidence = 0.67
-            prob_stress = 0.33
-        else:
-            # 1D-CNN heuristic or deployment model
-            if selected_session_type in ["AEROBIC", "ANAEROBIC"]:
-                pred_label = "STRESS"  # Exercise confounding phenomenon
-                prob_stress = 0.82
-                confidence = 0.82
-            else:
-                pred_label = "REST"
-                prob_stress = 0.18
-                confidence = 0.82
-
-        t_infer_latency = (time.time() - t_infer_start) * 1000.0
-        if not ckpt_loaded:
-            st.info("Illustrative output. No trained model was run for this result.")
-
-        # State Card
-        if pred_label == "STRESS":
-            st.error(f"### Predicted State: **STRESS** (Label 1)")
-        else:
-            st.success(f"### Predicted State: **REST** (Label 0)")
-
-        st.progress(prob_stress, text=f"Stress Probability: {prob_stress*100:.1f}%")
-
-        # Telemetry metrics
-        m_col1, m_col2 = st.columns(2)
-        with m_col1:
-            st.metric("Signal Quality", latest_win["quality_status"])
-            st.metric("Model Family", selected_model_type)
-        with m_col2:
-            st.metric("Latency", f"{t_infer_latency:.1f} ms")
-            st.metric("Sensor Set", sensor_key)
-
-        if selected_session_type != "STRESS":
-            st.caption(f"ℹ️ Physical Session Type: **{selected_session_type}** (Confounding test)")
-    else:
-        st.write("Awaiting sufficient sensor window buffer...")
-
-# ==================== ACT COLUMN ====================
-with col_act:
-    st.subheader("💡 ACT: Recommendation Engines")
-    if latest_win is not None:
-        # Build structured context
-        eda_mean = float(np.mean(latest_win["eda_window"])) if len(latest_win["eda_window"]) > 0 else 0.0
-        bvp_sig = latest_win.get("bvp_window")
-        bvp_std = float(np.std(bvp_sig)) if (bvp_sig is not None and len(bvp_sig) > 0) else 0.0
-        pulse_bpm = 72.0 + (bvp_std * 2.0)
-        motion_acc = 2.4 if selected_session_type in ["AEROBIC", "ANAEROBIC"] else 1.01
-
-        context = {
-            "model_prediction": 1 if pred_label == "STRESS" else 0,
-            "confidence": confidence,
-            "eda_mean_us": eda_mean,
-            "pulse_rate_bpm": pulse_bpm,
-            "motion_acc_magnitude": motion_acc,
-            "quality_status": latest_win["quality_status"]
-        }
-
-        # 1. Deterministic Rule-Based ACT
-        rule_engine = DeterministicRuleAct()
-        res_rule = rule_engine.generate_recommendation(context)
-        
-        st.markdown("#### 1. Deterministic Rules-Based")
-        st.info(f"**Action:** `{res_rule['action_code']}`  \n{res_rule['recommendation_text']}")
-        st.caption(f"Rule Latency: {res_rule['latency_ms']} ms | Zero Hallucinations Guaranteed")
-
-        # 2. LLM-Generated ACT
-        st.markdown("#### 2. LLM-Generated (Natural Language)")
-        llm_engine = LLMActAdapter()
-        res_llm = llm_engine.generate_recommendation(context)
-        
-        st.warning(f"**Recommender ({res_llm['model']}):**  \n{res_llm['recommendation_text']}")
-        st.caption(f"Latency: {res_llm['latency_ms']} ms | Tokens: {res_llm['tokens_used']} | Cost: ${res_llm['cost_usd']:.6f}")
-
-        # Session Logging
-        if st.button("💾 Save Anonymized Step Log"):
-            log_entry = {
-                "timestamp": datetime.utcnow().isoformat(),
-                "subject_id": selected_subject,
-                "session_type": selected_session_type,
-                "window_start_s": latest_win["window_start_s"],
-                "prediction": pred_label,
-                "confidence": confidence,
-                "rule_rec": res_rule["recommendation_text"],
-                "llm_rec": res_llm["recommendation_text"]
+    for pane, (title, tags) in zip(panes, groups):
+        with pane:
+            st.subheader(title)
+            series = {
+                tag: pd.Series(values, index=times)
+                for tag, times, values in window_at(channels, end, tags, duration)
+                if len(values)
             }
-            log_file = os.path.join(LOGS_DIR, "replay_session_log.json")
-            existing_logs = []
-            if os.path.exists(log_file):
+            if series:
+                frame = pd.DataFrame(series)
+                frame.index.name = "Session time (s)"
+                st.line_chart(frame, height=205)
+                st.caption(" · ".join(f"{tag}: {len(values):,} samples" for tag, values in series.items()))
+            else:
+                st.caption("No samples in this interval.")
+
+
+def inference(channels, rates, end, sensor_set, experimental=False):
+    st.subheader("Stress model")
+    if experimental:
+        st.caption("Exploratory EDA transfer from Empatica E4 to EmotiBit. PPG and ACC are shown for inspection. Personal accuracy has yet to be measured.")
+    else:
+        st.caption("Deployment model fitted on the public cohort. See Held-out results for the independent fold scores.")
+    path = default_config.checkpoints_dir / f"deploy_RF_{sensor_set}.pkl"
+    if not path.is_file():
+        st.info("Train the deployment checkpoint using the reproduction guide to enable predictions.")
+        return
+    try:
+        probability = predict(load_model(path), channels, rates, end)
+    except ValueError as exc:
+        st.info(str(exc))
+        return
+    except (OSError, ImportError, AttributeError, TypeError) as exc:
+        st.error(f"Could not load the local checkpoint: {exc}")
+        return
+    label = "STRESS" if probability >= 0.5 else "REST"
+    st.metric(f"Random Forest · {sensor_set}", label, f"Stress score {probability:.0%}", delta_color="off")
+    with st.expander("Action"):
+        if label == "STRESS":
+            st.write("Check whether the window includes movement or a task. If you were seated and want a break, pause briefly.")
+        else:
+            st.write("Continue the current task. Check sensor contact if the signals are flat or interrupted.")
+
+
+def replay_end(channels):
+    last = max(float(times[-1]) for times, _ in channels.values())
+    if last <= WINDOW_SECONDS:
+        st.caption("Showing the full recording. A prediction needs 30 seconds of continuous signal.")
+        return last + 1e-7
+    return st.slider("Window ending at (seconds)", float(WINDOW_SECONDS), last, float(WINDOW_SECONDS),
+                     step=1.0, key=f"timeline-{mode}")
+
+
+@st.cache_data(show_spinner=False)
+def load_public(root, subject, activity):
+    loader = SignalLoader(str(root))
+    if activity == "STRESS":
+        return loader.load_subject_stress_session(subject)
+    return loader.load_subject_exercise_session(subject, activity)
+
+
+def public_mode():
+    st.header("PhysioNet benchmark")
+    metrics = default_config.code_dir / "research/results/physionet_factorial.csv"
+    with st.expander("Held-out results · leave one participant out", expanded=True):
+        data = pd.read_csv(metrics)
+        selected = data.groupby(["model", "sensor_config"], as_index=False)[
+            ["macro_f1_subject_mean", "balanced_acc", "exercise_far"]
+        ].mean().round(3)
+        st.dataframe(selected.rename(columns={"macro_f1_subject_mean": "Macro-F1",
+                                             "balanced_acc": "Balanced accuracy",
+                                             "exercise_far": "Exercise false alarm rate"}),
+                     hide_index=True)
+        st.caption("Mean across three seeds. Exercise is a separate challenge set for a binary REST/STRESS classifier.")
+    wearable = default_config.raw_data_dir / "Wearable_Dataset"
+    if not wearable.is_dir():
+        st.info("Download PhysioNet v1.0.1 and follow the reproduction guide to enable signal replay.")
+        return
+    st.subheader("Recorded signal replay")
+    activity = st.sidebar.selectbox("Session type", ("STRESS", "AEROBIC", "ANAEROBIC"))
+    folder = wearable / activity
+    subjects = sorted({path.parent.name.split("_")[0] for path in folder.glob("*/EDA.csv")}
+                      - ({"S02"} if activity == "STRESS" else set()))
+    if not subjects:
+        st.info("No local recordings found for this session type.")
+        return
+    subject = st.sidebar.selectbox("Participant", subjects)
+    session = load_public(default_config.raw_data_dir, subject, activity)
+    if not session:
+        st.warning("This participant has no usable recording for the selected session.")
+        return
+    channels = physionet_channels(session)
+    end = replay_end(channels)
+    if activity == "STRESS":
+        phase = next((interval["phase"] for interval in session["labeled_intervals"]
+                      if interval["start_s"] <= end - WINDOW_SECONDS and end <= interval["end_s"]), None)
+        st.caption(f"Protocol phase for this window · {phase or 'transition or unlabelled'}")
+    else:
+        st.caption(f"Recorded activity · {activity.lower()} exercise")
+    plot_signals(channels, end, WINDOW_SECONDS)
+    sensor_set = st.sidebar.selectbox("Model inputs", ("EDA", "PPG", "EDA+PPG") if "PG" in channels else ("EDA",))
+    inference(channels, {"EA": session["eda_fs"], "PG": session["bvp_fs"]}, end, sensor_set)
+
+
+def csv_mode(rates):
+    st.header("Personal EmotiBit recording")
+    files = st.file_uploader("Raw recording CSV or DataParser channel CSVs from one session",
+                             type="csv", accept_multiple_files=True)
+    if not files:
+        return
+    events_file = st.file_uploader("Session events CSV (optional)", type="csv")
+    try:
+        channels, origin_ms = open_csv_files([file.getvalue() for file in files], rates)
+        events = read_events(events_file.getvalue(), origin_ms) if events_file else []
+    except (ValueError, UnicodeError) as exc:
+        st.error(str(exc))
+        return
+    end = replay_end(channels)
+    if events:
+        idx = next((i for i in range(len(events) - 1, -1, -1) if events[i][0] <= end - WINDOW_SECONDS), -1)
+        phase = events[idx][1] if idx >= 0 and (idx + 1 == len(events) or events[idx + 1][0] >= end) else None
+        st.caption(f"Recorded phase for this window · {phase or 'transition or unlabelled'}")
+        st.dataframe(pd.DataFrame(events, columns=["Session time (s)", "Marked phase"]), hide_index=True)
+    plot_signals(channels, end, WINDOW_SECONDS)
+    if st.checkbox("Show experimental stress score"):
+        inference(channels, rates, end, "EDA", experimental=True)
+
+
+def live_mode(rates, show_prediction):
+    st.header("Live EmotiBit")
+    st.caption("In Oscilloscope select the EmotiBit, then enable Output List → UDP.")
+    receiver = st.session_state.get("receiver")
+    start, stop = st.columns(2)
+    if start.button("Start UDP receiver", disabled=receiver is not None):
+        try:
+            st.session_state.receiver = LiveReceiver()
+        except OSError as exc:
+            st.error(f"Could not listen on 127.0.0.1:12346: {exc}")
+        else:
+            st.rerun()
+    if stop.button("Stop UDP receiver", disabled=receiver is None or receiver.capture is not None):
+        receiver.close()
+        st.session_state.pop("receiver")
+        st.rerun()
+    if receiver is None:
+        return
+
+    @st.fragment(run_every=1.0)
+    def refresh_live():
+        channels = receiver.poll(rates)
+        status = receiver.status
+        st.write(status)
+        if channels and status == "Receiving EmotiBit packets":
+            end = (receiver.latest_ms - receiver.origin_ms) / 1000 + 1e-7
+            plot_signals(channels, end, WINDOW_SECONDS)
+            if show_prediction:
+                inference(channels, rates, end, "EDA", experimental=True)
+        st.subheader("Save a local recording")
+        if receiver.capture is None:
+            if st.button("Start CSV capture", disabled=status != "Receiving EmotiBit packets"):
+                receiver.start_capture()
+                st.rerun()
+        else:
+            st.caption(f"{len(receiver.capture):,} packets captured")
+            if receiver.capture_stopped:
+                st.warning("Capture reached its limit or the device clock restarted. Save the captured segment.")
+            phase = st.selectbox("Session event", PHASES)
+            if st.button("Mark event", disabled=not receiver.capture or receiver.capture_stopped):
+                receiver.mark(phase)
+                st.caption(f"Marked {phase}.")
+            if st.button("Stop and save local CSV", disabled=not receiver.capture):
                 try:
-                    with open(log_file, "r") as f:
-                        existing_logs = json.load(f)
-                except Exception:
-                    pass
-            existing_logs.append(log_entry)
-            with open(log_file, "w") as f:
-                json.dump(existing_logs, f, indent=2)
-            st.success("Step log saved to llm_logs/replay_session_log.json")
+                    path = receiver.save_capture(default_config.data_dir / "personal/raw")
+                except OSError as exc:
+                    st.error(f"Could not save the capture: {exc}")
+                else:
+                    st.session_state.saved_capture = path.name
+                    st.rerun()
+            if st.button("Discard capture"):
+                receiver.capture = None
+                st.rerun()
+        if "saved_capture" in st.session_state:
+            st.success(f"Saved under data/personal/raw: {st.session_state.saved_capture}")
+
+    refresh_live()
+
+
+receiver = st.session_state.get("receiver")
+if receiver is not None and mode != "EmotiBit Live":
+    if receiver.capture is not None:
+        st.warning("Finish or discard the active capture in EmotiBit Live before changing source.")
+        st.stop()
+    receiver.close()
+    st.session_state.pop("receiver")
+
+if mode == "PhysioNet":
+    public_mode()
+else:
+    st.sidebar.caption("Keep personal data on this Mac. Use a local dashboard session.")
+    with st.sidebar.expander("Device sample rates"):
+        eda_rate = st.number_input("EDA (Hz)", min_value=5.0, max_value=100.0, value=15.0)
+        ppg_rate = st.number_input("PPG (Hz)", min_value=10.0, max_value=200.0, value=25.0)
+        acc_rate = st.number_input("Accelerometer (Hz)", min_value=10.0, max_value=200.0, value=25.0)
+    rates = {tag: eda_rate if tag == "EA" else ppg_rate if tag.startswith("P") else acc_rate for tag in STOCK_RATES}
+    if mode == "EmotiBit CSV":
+        csv_mode(rates)
     else:
-        st.write("Awaiting sensor input to trigger recommendations...")
-
-# ==================== RESEARCH SECTION ====================
-st.markdown("---")
-with st.expander("🔬 Research Extension: ACC-Aware & Similarity-Aware Contextualization (H1 & H2)", expanded=False):
-    st.markdown("### Contextualizing Wearable Stress: Suppressing Exercise False Alarms")
-    st.markdown(
-        "Wearable cognitive stress classifiers trained on autonomic arousal (EDA + PPG) suffer from severe false-alarm rates "
-        "(~61.6%) during physical exercise because sympathetic exertion mimics cognitive stress. "
-        "We evaluated two contextualization hypotheses under strict 34-fold Leave-One-Subject-Out (LOSO) cross-validation:"
-    )
-    st.markdown(
-        "- **H1 (ACC-Aware Movement Gate):** Dynamic acceleration gating from 3-axis accelerometer features suppresses alarms during vigorous movement.\n"
-        "- **H2 (Similarity-Aware Contextualization):** Exact $k$-NN ($k=7$) physiological exemplar retrieval detects exercise-cluster similarity in EDA+PPG space."
-    )
-
-    research_csv = os.path.join(PROJECT_ROOT, "data", "results", "research", "comparison", "research_comparison.csv")
-    if os.path.exists(research_csv):
-        res_df = pd.read_csv(research_csv)
-        st.dataframe(res_df, use_container_width=True)
-
-        m_col1, m_col2, m_col3, m_col4 = st.columns(4)
-        with m_col1:
-            st.metric("E0: Baseline RF FAR", "61.58%", "Uncontextualized")
-        with m_col2:
-            st.metric("E1: H1 (ACC-Aware) FAR", "15.58%", "-74.7% Relative", delta_color="inverse")
-        with m_col3:
-            st.metric("E1: H1 Macro-F1", "0.6528", "+0.0047 vs E0")
-        with m_col4:
-            st.metric("E3: Combined FAR", "0.98%", "-98.4% Relative", delta_color="inverse")
-
-        st.markdown("#### Scientific Takeaways:")
-        st.markdown(
-            "1. **H1 Confirmed (High Specificity):** The ACC movement gate reduces exercise false alarms from **61.58% down to 15.58%** "
-            "while *preserving* stress detection performance (Macro-F1 0.6528 vs 0.6481).\n"
-            "2. **H2 Trade-off (Over-Suppression):** Physiological similarity alone ($k$-NN) suppresses exercise FAR to **2.79%**, "
-            "but because exercise and severe cognitive stress share autonomic profiles, it reduces stress recall (Macro-F1 falls to 0.5226).\n"
-            "3. **Optimal Deployment:** H1 ACC-aware contextualization provides the optimal Pareto trade-off between sensitivity and specificity in daily living."
-        )
-    else:
-        st.info("Execute `python -m src.research.run_research_experiments` to generate empirical comparison metrics.")
-
-st.markdown("---")
-st.caption(
-    "The research results above come from the separate benchmark evaluation."
-)
+        show_prediction = st.sidebar.checkbox("Show experimental stress score")
+        live_mode(rates, show_prediction)

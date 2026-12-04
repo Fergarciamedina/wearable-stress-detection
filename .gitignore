@@ -68,3 +68,10 @@ learning/
 notes/
 archive/
 reports/
+
+# Published aggregate benchmark tables
+!/research/results/
+/research/results/*
+!/research/results/physionet_factorial.csv
+!/research/results/movement_context.csv
+!/research/results/README.md

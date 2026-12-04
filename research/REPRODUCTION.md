@@ -1,0 +1,30 @@
+# Reproduce the project
+
+Run the commands from the repository root in the environment from the [README](../README.md).
+
+## Data and paths
+
+Download [PhysioNet Wearable Device Dataset v1.0.1](https://physionet.org/content/wearable-device-dataset/1.0.1/) and keep the unmodified files under `public/raw/DS1_Hongn_Stress_Exercise` inside a local data directory. The root of the extracted dataset contains `Wearable_Dataset/` and `subject-info.csv`.
+
+The course workspace already uses the sibling `../data` directory. For any other location, set:
+
+```sh
+export WEARABLE_DATA_DIR=/absolute/path/to/local/data
+```
+
+## Commands
+
+```sh
+python -m unittest discover tests
+python -m research.benchmark.data_audit
+python -m research.benchmark.run_experiments
+python -m research.run_research_experiments
+python -m research.benchmark.generate_figures
+make demo PYTHON=python
+```
+
+The factorial run trains 3 models × 3 signal sets with seeds 42, 123 and 999. Its outer split holds out a participant. Results go to `results/metrics/` and the split manifest goes to `public/splits/`. After evaluating the held-out folds, the runner trains deployment models on the full eligible public cohort and saves them in `results/checkpoints/`. A checkpoint loaded by the dashboard is the deployment model. Its prediction on a PhysioNet replay is separate from the held-out scores.
+
+The contextualization runner writes `results/research/comparison/`. If only the recorded aggregate scores are needed, they are already in [results/](results/README.md).
+
+Use a native installation of the dashboard for live EmotiBit on macOS. Docker Compose can show PhysioNet and replay CSV locally. Its container loopback is separate from the Mac's Oscilloscope.

@@ -45,3 +45,7 @@ llm_logs/
 
 # Streamlit
 .streamlit/
+
+!/research/results/
+!/research/results/physionet_factorial.csv
+!/research/results/movement_context.csv

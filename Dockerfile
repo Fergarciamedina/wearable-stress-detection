@@ -23,7 +23,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy source code, configurations, tests, and Makefile
 COPY pyproject.toml .
 COPY Makefile .
-COPY reference/ ./reference/
+COPY README.md .
+COPY research/ ./research/
 COPY tests/ ./tests/
 COPY src/ ./src/
 
@@ -44,4 +45,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8501/_stcore/health || exit 1
 
 # Launch the Streamlit dashboard by default
-ENTRYPOINT ["streamlit", "run", "src/act/dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
+ENTRYPOINT ["streamlit", "run", "src/act/dashboard.py", "--server.port=8501", "--server.address=0.0.0.0", "--browser.gatherUsageStats=false"]
