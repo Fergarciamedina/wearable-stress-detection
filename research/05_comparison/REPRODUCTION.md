@@ -33,4 +33,4 @@ The factorial run trains 3 models × 3 signal sets with seeds 42, 123 and 999. I
 
 The contextualization runner writes `results/research/comparison/`. If only the recorded aggregate scores are needed, they are already in [results/](results/README.md).
 
-Use a native installation of the dashboard for live EmotiBit on macOS. Docker Compose can show PhysioNet and replay CSV locally. Its container loopback is separate from the Mac's Oscilloscope.
+Use a native installation of the dashboard for live EmotiBit on macOS. Docker Compose can show PhysioNet and replay CSV locally. The default Docker network does not expose the host LAN discovery and inbound device connection needed for native acquisition on macOS.

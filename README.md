@@ -8,7 +8,7 @@ This project measures how the choice of wrist signals affects stress detection a
 | --- | --- |
 | **PhysioNet** | Held-out benchmark results by model and signal set. With the original dataset, replay a stress, aerobic or anaerobic session and inspect the recorded activity and deployment model output. |
 | **EmotiBit CSV** | Replay a raw EmotiBit recording or a set of DataParser channel CSVs. View skin conductance (EDA), optical pulse (PPG) and accelerometer axes (ACC), with optional session event markers. |
-| **EmotiBit Live** | Detect USB and Wi-Fi inputs, show the selected source, and guide timed recording. Write signal CSVs as packets arrive. |
+| **EmotiBit Live** | Connect directly by Wi-Fi, visualize signals, guide timed sessions and write CSVs as packets arrive. USB and Oscilloscope relay inputs are also available. |
 
 ```sh
 python3.11 -m venv .venv

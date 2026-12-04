@@ -9,7 +9,8 @@ import time
 
 UDP_ENDPOINT = ("127.0.0.1", 12346)
 USB = "USB serial"
-WIFI = "Wi-Fi (Oscilloscope)"
+DIRECT = "Wi-Fi direct"
+WIFI = "Wi-Fi (Oscilloscope fallback)"
 AUTO = "Auto · USB first"
 
 
@@ -64,16 +65,24 @@ class UsbInput:
         import fcntl
         import struct
         import termios
-        import tty
 
         self.port = ports[0]
         self.fd = os.open(self.port, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
         try:
-            tty.setraw(self.fd)
             settings = termios.tcgetattr(self.fd)
-            settings[2] = (settings[2] | termios.CLOCAL | termios.CREAD) & ~termios.HUPCL
+            settings[0] = 0
+            settings[1] = 0
+            settings[2] = termios.CS8 | termios.CLOCAL | termios.CREAD
+            settings[3] = 0
+            # tcsetattr requires a standard baud rate even if IOSSIOSPEED was used before.
+            settings[4] = settings[5] = termios.B115200
+            settings[6][termios.VMIN] = 1
+            settings[6][termios.VTIME] = 0
             termios.tcsetattr(self.fd, termios.TCSANOW, settings)
             fcntl.ioctl(self.fd, 0x80045402, struct.pack("I", 2_000_000))
+        except termios.error as exc:
+            self.close()
+            raise OSError(*exc.args) from exc
         except OSError:
             self.close()
             raise

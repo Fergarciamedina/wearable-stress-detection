@@ -1,29 +1,35 @@
 # EmotiBit demonstration and recording protocol
 
-## Live connection on battery
+## Direct live connection
 
-The USB cable is used for charging, serial setup and troubleshooting. With a charged battery plugged into the Feather and the switch on, unplug USB before wearing the sensor. The EmotiBit joins the configured 2.4 GHz Wi-Fi network. Connect the Mac to the same local network or hotspot with communication between connected devices enabled. [EmotiBit wireless setup](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/Getting_Started.md#how-emotibit-works--communicates)
+With a charged battery plugged into the Feather and the switch on, unplug USB before wearing the EmotiBit. Put the EmotiBit and the Mac on the same local network or hotspot, with device-to-device traffic allowed. The EmotiBit needs access to the configured 2.4 GHz network. The Mac keeps running Streamlit while you move within Wi-Fi range. [EmotiBit wireless setup](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/Getting_Started.md#how-emotibit-works--communicates)
 
 ```text
-EmotiBit on battery → local Wi-Fi → Oscilloscope on Mac → localhost UDP → dashboard on Mac
+EmotiBit on battery → local Wi-Fi → Streamlit receiver → plots, stress score and local CSV
 ```
 
-You can move with the device within Wi-Fi range while the Mac stays in place. For live capture, keep the Mac awake, Oscilloscope running and the dashboard's Live page open. This setup is for local acquisition. For capture outside Wi-Fi range, start SD recording in Oscilloscope while connected and confirm the blinking red indicator before leaving the network. The EmotiBit continues recording on its SD card. Reconnect to stop recording and transfer the file for CSV replay. [Manufacturer recording options](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/EmotiBitOscilloscope_reference_manual.md#using-emotibit-oscilloscope-to-record-data)
-
-## Verify the live source and capture
-
-**Auto · USB first** is the default. The receiver checks both inputs and prefers USB if it receives EDA, PPG and all three accelerometer axes. If Wi-Fi has the required channels and USB does not, the dashboard reports Wi-Fi. A recording stays on its starting source. If the source pauses, the file keeps the packets already received. If the sensor clock restarts, finish that file before recording again.
+Open **EmotiBit Live**. It starts discovery automatically in the default **Auto · USB first** mode. It chooses USB only if the required sensor channels arrive and otherwise uses **Wi-Fi direct** when those channels arrive. You can select **Wi-Fi direct** explicitly after stopping the receiver. If the sensor is already paired to Oscilloscope or another host, close that connection so the device becomes available for Streamlit.
 
 | Connection | Behaviour |
 | --- | --- |
-| **USB serial** | Reads labelled vendor packets at 2,000,000 baud on macOS. Detection of a USB port alone does not mean physiological packets are arriving. The stock firmware uses serial for setup and diagnostics. Its multichannel serial packet commands are in factory test mode. |
-| **Wi-Fi (Oscilloscope)** | Uses the official live path. Select the sensor in Oscilloscope, then enable **Output List → UDP**. The default destination is `127.0.0.1:12346`. |
+| **Wi-Fi direct** | Discovers the sensor, establishes its control and data connection, and reconnects when the stream drops. |
+| **USB serial** | Mac input for labelled native packets. Stock USB firmware normally exposes setup and diagnostics. |
+| **Wi-Fi (Oscilloscope fallback)** | Receives legacy relay packets on `127.0.0.1:12346`. Use this mode when you explicitly want Oscilloscope as the host. |
 
-[Normal serial handling](https://github.com/EmotiBit/EmotiBit_FeatherWing/blob/master/EmotiBit.cpp#L1564-L1631) · [Factory serial packet handling](https://github.com/EmotiBit/EmotiBit_FeatherWing/blob/master/EmotiBit.cpp#L4189-L4215) · [Oscilloscope output](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/EmotiBitOscilloscope_reference_manual.md#output-list)
+If several EmotiBits respond, use **Connection settings** to enter the device ID. An IPv4 address on the same LAN can help when broadcast is filtered. Small private hotspot subnets also get directed vendor discovery. `WEARABLE_EMOTIBIT_ID` and `WEARABLE_EMOTIBIT_IP` provide optional local defaults.
 
-1. Select a connection and click **Start receiver**. Check the channel tags per source. If there are multiple USB serial devices, set `WEARABLE_EMOTIBIT_PORT` to the Feather's `/dev/cu.usbserial-…` path before starting Streamlit.
-2. Start a short pilot with **Start CSV capture** when the expected channels are arriving. The application writes each batch to disk as it arrives while the Live page is open. **Stop CSV capture** closes the recording. An interrupted page can leave a partial CSV. See [file sizes and report wording](CSV_STORAGE.md).
-3. Replay the resulting CSV in **EmotiBit CSV**. The raw Oscilloscope file and one set of DataParser channel exports are also accepted. For vendor recordings, check the rates in `_info.json`. [Vendor file formats](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/Working_with_emotibit_data.md)
+### Protocol and verification
+
+The Python receiver uses the manufacturer's UDP `HE` / `HH` discovery on port 3131 and `EC` connection request. The device opens a TCP control connection to the host and sends data to its advertised UDP port. The host keeps the session alive using `PN`. It preserves the device clock and original packet tags for CSV replay. BrainFlow also supports direct streaming from this device. The dashboard uses the packet protocol directly so its recordings can preserve the original packet timestamps. [Firmware Wi-Fi protocol](https://github.com/EmotiBit/EmotiBit_FeatherWing/blob/master/EmotiBitWiFi.cpp#L294-L376) · [BrainFlow EmotiBit support](https://brainflow.readthedocs.io/en/stable/SupportedBoards.html#emotibit)
+
+Verified with the physical MD-V5 running stock firmware **1.14.0** on macOS. Direct streaming received `EA`, `PI`, `PG`, `PR`, `AX`, `AY`, and `AZ` with Oscilloscope closed. A Streamlit check rendered the three plots, wrote a local CSV, and resumed writing to that file after closing the TCP control connection. Live inference uses the existing experimental EDA model once it has a usable window.
+
+### Save and replay
+
+1. Wait until Streamlit shows the sensor and the expected channels. Choose a recording protocol and click **Start CSV capture**.
+2. The receiver handles packets and writes them to disk in the background. Keep the Live page open. An inactive dashboard session closes its receiver after 90 seconds and leaves a partial file if it was recording.
+3. A recording keeps the same input transport and device clock. The receiver retries the same EmotiBit if Wi-Fi drops. Samples missed during the gap stay missing. A device clock restart requires a new file.
+4. Click **Stop CSV capture** and open the file in **EmotiBit CSV**. Raw Oscilloscope files and DataParser channel exports remain supported. See the [size estimate and report wording](CSV_STORAGE.md) and [vendor file formats](https://github.com/EmotiBit/EmotiBit_Docs/blob/master/Working_with_emotibit_data.md).
 
 ## Record a personal comparison
 

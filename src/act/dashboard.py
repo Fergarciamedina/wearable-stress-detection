@@ -1,5 +1,6 @@
 """Streamlit application for PhysioNet replay, EmotiBit CSV, and live EmotiBit."""
 
+import os
 from pathlib import Path
 import sys
 
@@ -12,7 +13,7 @@ import streamlit as st
 
 from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
-from src.act.live_transport import AUTO, USB, WIFI, usb_ports
+from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, predict, window_at
 from src.config import default_config
 from src.preprocessing.signal_loader import SignalLoader
@@ -20,7 +21,9 @@ from src.preprocessing.signal_loader import SignalLoader
 
 st.set_page_config(page_title="Wearable Stress Lab", layout="wide")
 st.title("Wearable Stress Lab")
-mode = st.sidebar.radio("Signal source", ("PhysioNet", "EmotiBit CSV", "EmotiBit Live"))
+views = ("PhysioNet", "EmotiBit CSV", "EmotiBit Live")
+default_view = {"csv": 1, "live": 2}.get(st.query_params.get("view"), 0)
+mode = st.sidebar.radio("Signal source", views, index=default_view)
 load_model = st.cache_resource(show_spinner=False)(load_checkpoint)
 
 
@@ -218,22 +221,34 @@ def mark_phase(receiver, label):
 def live_mode(rates, show_prediction):
     st.header("Live EmotiBit")
     receiver = st.session_state.get("receiver")
-    transport = st.selectbox("Connection", (AUTO, USB, WIFI), key="live_transport",
+    transport = st.selectbox("Connection", (AUTO, DIRECT, USB, WIFI), key="live_transport",
                              disabled=receiver is not None)
     plan = st.selectbox("Recording protocol", (*PROTOCOLS, "Manual markers"), key="live_protocol_choice",
                         disabled=receiver is not None and receiver.capture is not None)
     slug, phases = PROTOCOLS.get(plan, (None, ()))
-    if transport in (AUTO, WIFI):
-        st.caption("For Wi-Fi, select the EmotiBit in Oscilloscope and enable Output List → UDP.")
-    if transport in (AUTO, USB):
-        st.caption("USB needs a firmware stream with labelled sensor packets. The stock firmware uses serial for setup and diagnostics.")
+    device_id = device_ip = ""
+    if transport in (AUTO, DIRECT):
+        with st.expander("Connection settings"):
+            device_id = st.text_input("EmotiBit ID (optional)", os.getenv("WEARABLE_EMOTIBIT_ID", ""),
+                                      disabled=receiver is not None)
+            device_ip = st.text_input("EmotiBit IPv4 address (optional)", os.getenv("WEARABLE_EMOTIBIT_IP", ""),
+                                      disabled=receiver is not None)
+    if transport == WIFI:
+        st.caption("In Oscilloscope, select the EmotiBit and enable Output List → UDP.")
+    if transport == USB:
+        st.caption("USB requires labelled physiological packets from the firmware.")
     start, stop = st.columns(2)
-    if start.button("Start receiver", disabled=receiver is not None):
+    requested = start.button("Start receiver", disabled=receiver is not None)
+    auto_start = st.session_state.get("live_auto_start", True)
+    if receiver is None and (requested or auto_start):
+        st.session_state.live_auto_start = False
         try:
-            st.session_state.receiver = LiveReceiver(mode=transport)
-        except OSError as exc:
+            receiver = LiveReceiver(mode=transport, device_id=device_id, device_ip=device_ip)
+            receiver.start_background(rates)
+        except (OSError, ValueError) as exc:
             st.error(f"Could not start the receiver: {exc}")
         else:
+            st.session_state.receiver = receiver
             st.rerun()
     if stop.button("Stop receiver", disabled=receiver is None or receiver.capture is not None):
         receiver.close()
@@ -246,6 +261,12 @@ def live_mode(rates, show_prediction):
 
     @st.fragment(run_every=1.0)
     def refresh_live():
+        if receiver.closed:
+            if receiver.capture is not None:
+                st.session_state.saved_capture = receiver.capture.path.name
+            st.session_state.pop("receiver", None)
+            st.session_state.live_auto_start = True
+            st.rerun()
         channels = receiver.poll(rates)
         receiving = receiver.status == "Receiving EmotiBit packets"
         usb = receiver.inputs.get(USB)
@@ -255,7 +276,10 @@ def live_mode(rates, show_prediction):
             st.caption(usb.error)
         for source in receiver.inputs:
             tags = sorted(receiver.active_tags(source))
-            st.caption(f"{source} · {', '.join(tags) if tags else 'waiting for sensor packets'}")
+            detail = ", ".join(tags) if tags else "waiting for sensor packets"
+            if source == DIRECT:
+                st.caption(receiver.inputs[source].status)
+            st.caption(f"{source} · {detail}")
         for source, error in receiver.errors.items():
             st.warning(f"{source}: {error}")
         if receiver.source:
@@ -312,15 +336,17 @@ if receiver is not None and mode != "EmotiBit Live":
         st.stop()
     receiver.close()
     st.session_state.pop("receiver")
+    st.session_state.live_auto_start = True
 
 if mode == "PhysioNet":
     public_mode()
 else:
     st.sidebar.caption("Keep personal data on this Mac. Use a local dashboard session.")
     with st.sidebar.expander("Device sample rates"):
-        eda_rate = st.number_input("EDA (Hz)", min_value=5.0, max_value=100.0, value=15.0)
-        ppg_rate = st.number_input("PPG (Hz)", min_value=10.0, max_value=200.0, value=25.0)
-        acc_rate = st.number_input("Accelerometer (Hz)", min_value=10.0, max_value=200.0, value=25.0)
+        rates_locked = mode == "EmotiBit Live" and receiver is not None
+        eda_rate = st.number_input("EDA (Hz)", min_value=5.0, max_value=100.0, value=15.0, disabled=rates_locked)
+        ppg_rate = st.number_input("PPG (Hz)", min_value=10.0, max_value=200.0, value=25.0, disabled=rates_locked)
+        acc_rate = st.number_input("Accelerometer (Hz)", min_value=10.0, max_value=200.0, value=25.0, disabled=rates_locked)
     rates = {tag: eda_rate if tag == "EA" else ppg_rate if tag.startswith("P") else acc_rate for tag in STOCK_RATES}
     if mode == "EmotiBit CSV":
         csv_mode(rates)
