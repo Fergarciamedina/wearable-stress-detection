@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmotiBit | Guided session</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #182b2a; --muted: #4d625c; --line: #dbe4dc;
+  --paper: #f5f7f1; --white: #fff; --green: #17664e; --wash: #e7f3ec;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+main { width: min(100% - 2rem, 68rem); margin: 2rem auto 3rem; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.45rem); letter-spacing: -.045em; line-height: 1.06; }
+h2 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.15; }
+h3 { font-size: 1rem; }
+header p { margin-top: .55rem; color: var(--muted); }
+main > section, details { margin-top: 1.35rem; }
+.panel { background: var(--white); border: 1px solid var(--line); border-radius: 1.15rem; padding: clamp(1rem, 3vw, 1.7rem); }
+.tabs, .controls { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+.tabs { margin-top: 1rem; }
+button {
+  font: inherit; font-weight: 600; color: var(--ink); background: var(--white);
+  padding: .58rem .9rem; border: 1px solid var(--line); border-radius: .65rem; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--green); }
+button[aria-pressed="true"] { background: var(--wash); border-color: var(--green); color: #0b513a; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #ac6300; outline-offset: 3px; }
+.primary { background: var(--green); border-color: var(--green); color: white; }
+.session-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.timeline { margin: .8rem 0 0; padding: 0; list-style: none; }
+.timeline li {
+  display: flex; justify-content: space-between; gap: .6rem; align-items: center;
+  padding: .55rem .7rem; border-left: 3px solid var(--line);
+}
+.timeline [aria-current="step"] { background: var(--wash); border-color: var(--green); color: #0a4737; font-weight: 650; }
+.timeline .done { color: var(--muted); }
+.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.activity { min-height: 15rem; margin: 1rem 0; padding: 1.2rem; border-radius: .85rem; background: var(--wash); }
+#prompt { font-size: 1.12rem; margin-top: .7rem; max-width: 38ch; }
+#stimulus { margin-top: .75rem; font-weight: 750; line-height: 1.2; font-size: clamp(1.6rem, 6vw, 2.8rem); }
+#clock { margin-top: .7rem; font-size: clamp(3rem, 9vw, 4.9rem); font-weight: 750; line-height: 1.08; letter-spacing: -.05em; }
+progress { width: 100%; accent-color: var(--green); margin-top: .6rem; }
+#status, .context { color: var(--muted); font-size: .95rem; margin-top: .75rem; }
+summary { color: var(--green); cursor: pointer; font-weight: 650; }
+details p, details ul { margin-top: .75rem; }
+details li { margin: .28rem 0; }
+a { color: #0b624a; }
+[hidden] { display: none !important; }
+@media (max-width: 650px) { .session-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EmotiBit guided session</h1>
+    <p>Choose a trial, follow the screen and record the signals in EmotiBit Live.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="pick">
+    <h2 id="pick">Choose a trial</h2>
+    <div class="tabs" role="group" aria-label="Trial">
+      <button type="button" data-plan="arithmetic" aria-pressed="true">Mental arithmetic</button>
+      <button type="button" data-plan="published" aria-pressed="false">Published subtraction block</button>
+      <button type="button" data-plan="stroop" aria-pressed="false">Stroop</button>
+      <button type="button" data-plan="exercise" aria-pressed="false">Exercise</button>
+    </div>
+    <p id="context" class="context"></p>
+  </section>
+
+  <section class="session-grid" aria-label="Guided trial">
+    <aside class="panel">
+      <h3>Session timeline</h3>
+      <ol class="timeline" id="timeline"></ol>
+      <p class="context" id="total"></p>
+    </aside>
+    <div class="panel">
+      <h2 id="phase-title" aria-live="polite"></h2>
+      <div class="activity">
+        <p id="prompt"></p>
+        <div id="stimulus" hidden></div>
+        <div id="clock" class="time" role="timer"></div>
+        <progress id="progress" value="0" max="1" aria-label="Time elapsed in this phase"></progress>
+      </div>
+      <div class="controls">
+        <button type="button" class="primary" id="advance"></button>
+        <button type="button" id="reset" hidden>End and reset</button>
+      </div>
+      <p id="status" role="status"></p>
+    </div>
+  </section>
+
+  <details class="panel">
+    <summary>What participants did in the PhysioNet study</summary>
+    <ul>
+      <li><strong>Stress protocol V1.</strong> Three minutes of baseline, Stroop, five minutes of rest, a modified Trier task with short deadlines for arithmetic answers, five more minutes of rest, then three 30-second blocks. Participants gave their opinion, argued the opposite position and finally subtracted 13 aloud starting from 1022.</li>
+      <li><strong>Stress protocol V2.</strong> The researchers removed Stroop, moved the second rest period before the subtraction task and changed the rest setup. They collected self-rated stress around the tasks and rest periods.</li>
+      <li><strong>Exercise sessions.</strong> Separate stationary-bike protocols used sustained aerobic cycling and brief maximal-effort anaerobic sprints. The exercise pilot above uses comfortable steady movement.</li>
+    </ul>
+    <p>The 30-second option presents only the published subtraction rule and time limit. The other options are short personal pilots. <a href="https://physionet.org/content/wearable-device-dataset/1.0.1/#methods" target="_blank" rel="noopener">Read the published methods</a>.</p>
+  </details>
+
+  <noscript><p class="panel">Enable JavaScript in your browser to run the timer and show the task.</p></noscript>
+</main>
+<script>
+"use strict";
+const baseline = { title: "Seated baseline", seconds: 180, prompt: "Sit quietly. Support the wrist wearing the sensor and breathe normally." };
+const recovery = { title: "Seated recovery", seconds: 300, prompt: "Return to the same seated position. Rest your wrist and breathe normally." };
+const subtraction = { title: "Serial subtraction", seconds: 120, kind: "subtraction", prompt: "Say each result aloud. Subtract 13 from your last answer and continue until the timer ends." };
+const plans = {
+  arithmetic: { description: "Personal pilot · seated baseline, two minutes of serial subtraction and seated recovery.", phases: [baseline, subtraction, recovery] },
+  published: { description: "One task from the study · the published 30-second subtraction block.", phases: [{ ...subtraction, seconds: 30 }] },
+  stroop: { description: "Personal pilot · seated baseline, a colour-word task and seated recovery.", phases: [baseline,
+    { title: "Stroop", seconds: 120, kind: "stroop", prompt: "Say the colour of the ink aloud. The word changes every two seconds." }, recovery] },
+  exercise: { description: "Personal pilot · baseline, steady movement and recovery.", phases: [baseline,
+    { title: "Steady exercise", seconds: 180, prompt: "Walk or pedal a stationary bike at a comfortable, steady pace." },
+    { title: "Seated recovery", seconds: 120, prompt: "Stop moving. Sit down and keep the sensor wrist supported." }] }
+};
+const cards = [
+  ["BLUE", "#a62520"], ["GREEN", "#124aa7"], ["RED", "#5b2485"], ["PURPLE", "#176441"],
+  ["GREEN", "#a62520"], ["BLUE", "#5b2485"], ["RED", "#176441"], ["PURPLE", "#124aa7"]
+];
+const byId = (id) => document.getElementById(id);
+const choiceButtons = [...document.querySelectorAll("[data-plan]")];
+let choice = "arithmetic";
+let index = 0;
+let state = "ready";
+let interval;
+let startTime;
+
+function formatTime(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+function updateClock(elapsed) {
+  const phase = plans[choice].phases[index];
+  const remaining = Math.max(0, Math.ceil((phase.seconds * 1000 - elapsed) / 1000));
+  byId("clock").textContent = formatTime(remaining);
+  byId("progress").value = Math.min(1, elapsed / (phase.seconds * 1000));
+  if (state === "running" && phase.kind === "stroop") {
+    const [word, colour] = cards[Math.floor(elapsed / 2000) % cards.length];
+    byId("stimulus").style.color = colour;
+    byId("stimulus").textContent = word;
+  }
+  return remaining;
+}
+function render() {
+  const { phases, description } = plans[choice];
+  const phase = phases[index];
+  const between = state === "between";
+  const complete = state === "complete";
+  choiceButtons.forEach((button) => {
+    button.disabled = state === "running" || between;
+    button.setAttribute("aria-pressed", String(button.dataset.plan === choice));
+  });
+  byId("context").textContent = description;
+  byId("total").textContent = `Active time ${formatTime(phases.reduce((sum, step) => sum + step.seconds, 0))}`;
+  byId("timeline").replaceChildren(...phases.map((step, i) => {
+    const item = document.createElement("li");
+    if (complete || i < index) item.className = "done";
+    if (i === index && !complete) item.setAttribute("aria-current", "step");
+    const duration = document.createElement("span");
+    duration.className = "time";
+    duration.textContent = formatTime(step.seconds);
+    item.append(step.title, duration);
+    return item;
+  }));
+  byId("phase-title").textContent = complete ? "Session complete" : phase.title;
+  byId("prompt").textContent = complete ? "Stop the CSV capture in Streamlit if you started one." : phase.prompt;
+  const stimulus = byId("stimulus");
+  stimulus.hidden = complete || between || !phase.kind;
+  stimulus.style.color = "";
+  stimulus.textContent = phase.kind === "subtraction" ? "1022  →  −13  →  ?" : "";
+  if (phase.kind === "stroop" && state === "ready") {
+    stimulus.textContent = "BLUE";
+    stimulus.style.color = cards[0][1];
+  }
+  byId("clock").hidden = complete;
+  byId("progress").hidden = complete;
+  if (!complete) updateClock(between ? phase.seconds * 1000 : 0);
+  const advance = byId("advance");
+  advance.hidden = state === "running";
+  advance.textContent = complete ? "New session" : between
+    ? (index + 1 < phases.length ? `Start ${phases[index + 1].title.toLowerCase()}` : "Finish session")
+    : `Start ${phase.title.toLowerCase()}`;
+  byId("reset").hidden = state === "ready" || complete;
+  byId("status").textContent = complete ? "All phases finished." : between
+    ? "Time is up. Continue when ready."
+    : state === "running" ? "Phase in progress." : "Start when you are ready.";
+}
+function startPhase() {
+  state = "running";
+  startTime = performance.now();
+  render();
+  interval = window.setInterval(() => {
+    if (updateClock(performance.now() - startTime) === 0) {
+      window.clearInterval(interval);
+      state = "between";
+      render();
+      byId("advance").focus();
+    }
+  }, 100);
+}
+function reset() {
+  window.clearInterval(interval);
+  index = 0;
+  state = "ready";
+  render();
+}
+choiceButtons.forEach((button) => button.addEventListener("click", () => {
+  choice = button.dataset.plan;
+  reset();
+}));
+byId("advance").addEventListener("click", () => {
+  if (state === "complete") {
+    reset();
+    return;
+  }
+  if (state === "between" && index + 1 === plans[choice].phases.length) {
+    state = "complete";
+    render();
+    return;
+  }
+  if (state === "between") index += 1;
+  startPhase();
+});
+byId("reset").addEventListener("click", reset);
+render();
+</script>
+</body>
+</html>

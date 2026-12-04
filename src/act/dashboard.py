@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS
+from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS, SUBTRACTION
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
 from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, predict, window_at
@@ -176,10 +176,14 @@ def live_protocol(receiver, phases, receiving):
     with st.expander("Session plan", expanded=True):
         st.caption("Personal pilot adapted from [PhysioNet's protocol]"
                    "(https://physionet.org/content/wearable-device-dataset/1.0.1/#methods).")
-        st.write(" → ".join(f"{phase.title} ({phase_duration(phase.seconds)})" for phase in phases))
         if receiver is None or receiver.capture is None:
-            for phase in phases:
-                st.markdown(f"**{phase.title}** · {phase.instructions}")
+            for column, phase in zip(st.columns(len(phases)), phases):
+                column.metric(phase.title, phase_duration(phase.seconds))
+            stimulus = default_config.code_dir / "research/06_emotibit/protocol.html"
+            if stimulus.is_file():
+                st.download_button("Download interactive trial (HTML)", stimulus.read_bytes(),
+                                   file_name="emotibit-guided-session.html", mime="text/html")
+            st.caption("Start CSV capture to run the guided phases with device-clock markers.")
             return
 
         completed = bool(receiver.events and receiver.events[-1][1] == "END")
@@ -192,15 +196,19 @@ def live_protocol(receiver, phases, receiving):
             phase = phases[index - 1]
             elapsed = max(0, int((receiver.latest_ms - receiver.events[-1][0]) / 1000))
             remaining = max(0, phase.seconds - elapsed)
-            st.subheader(phase.title)
-            st.write(phase.instructions)
-            st.progress(min(1.0, elapsed / phase.seconds), text=f"{phase_duration(remaining)} remaining")
+            instruction, timer = st.columns([3, 2])
+            instruction.subheader(phase.title)
+            instruction.write(phase.instructions)
+            timer.metric("Time remaining", phase_duration(remaining))
+            st.progress(min(1.0, elapsed / phase.seconds))
+            if phase == SUBTRACTION and receiving and remaining:
+                st.markdown("## 1022 → −13 → ?")
             if phase == STROOP and receiving and remaining:
                 word, colour = STROOP_CARDS[(elapsed // 2) % len(STROOP_CARDS)]
                 st.markdown(f'<div style="font-size:2em;font-weight:bold;color:{colour}">{word}</div>',
                             unsafe_allow_html=True)
             if remaining == 0:
-                st.caption("Target time reached. Start the next phase when ready.")
+                st.caption("Time is up. Continue when ready.")
 
         next_phase = phases[index] if index < len(phases) else None
         label = f"Start {next_phase.title.lower()}" if next_phase else "Finish session"

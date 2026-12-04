@@ -33,7 +33,9 @@ Verified with the physical MD-V5 running stock firmware **1.14.0** on macOS. Dir
 
 ## Record a personal comparison
 
-Hongn et al. used seated rest, a modified Trier mental challenge with timed arithmetic, short opinion tasks and serial subtraction. The subtraction task started at 1022 and went down in steps of 13. Protocol V1 also included Stroop, which the authors removed in V2. The original exercise sessions used stationary cycling, with separate sustained aerobic and short maximal-effort anaerobic protocols. [PhysioNet methods](https://physionet.org/content/wearable-device-dataset/1.0.1/#methods)
+Hongn et al. used seated rest, a modified Trier mental challenge with timed arithmetic, short opinion tasks and serial subtraction. In the published protocol, the subtraction block lasted 30 seconds. Participants started at 1022 and subtracted 13 repeatedly, saying each result aloud. Protocol V1 also included Stroop, which the authors removed in V2. The original exercise sessions used stationary cycling, with separate sustained aerobic and short maximal-effort anaerobic protocols. [PhysioNet methods](https://physionet.org/content/wearable-device-dataset/1.0.1/#methods)
+
+Open the [interactive trial HTML](protocol.html) in a browser for a full screen guide, countdowns and task stimuli. It includes the published 30-second subtraction block as a standalone option and the three personal pilots shown below. The HTML uses its own timer. When collecting data, use the guided controls inside **EmotiBit Live** to save phase markers on the sensor clock.
 
 In **EmotiBit Live**, choose a recording protocol before selecting **Start CSV capture**. Each plan is an adapted pilot.
 

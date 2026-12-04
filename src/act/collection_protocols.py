@@ -16,8 +16,8 @@ REST = Phase("REST", "Seated baseline", 180,
 RECOVERY = Phase("RECOVERY", "Seated recovery", 300,
                  "Put your wrist back in the baseline position and sit quietly.")
 SUBTRACTION = Phase("STRESS_TASK", "Serial subtraction", 120,
-                    "Start at 1022. Subtract 13 repeatedly and say each result aloud. "
-                    "The first result is 1009. Keep going from the previous result.")
+                    "Start at 1022. Say each result aloud, subtracting 13 from the previous answer. "
+                    "Continue until the timer ends.")
 STROOP = Phase("STRESS_TASK", "Stroop colour-word task", 120,
                "Say the ink colour of each word shown below. A new word appears every two seconds.")
 EXERCISE = Phase("EXERCISE", "Steady exercise", 180,
