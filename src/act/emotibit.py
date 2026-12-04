@@ -182,12 +182,13 @@ class LiveReceiver:
         if self.capture and not self.capture_stopped:
             self.events.append((self.latest_ms, phase))
 
-    def save_capture(self, directory):
+    def save_capture(self, directory, *, protocol=None):
         if not self.capture:
             raise ValueError("The capture contains no signal packets.")
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
-        prefix = datetime.now(timezone.utc).strftime("emotibit-%Y%m%dT%H%M%SZ-")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        prefix = f"emotibit-{protocol}-{stamp}-" if protocol else f"emotibit-{stamp}-"
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=directory,
                                          prefix=prefix, suffix=".csv", delete=False) as stream:
             capture_path = Path(stream.name)

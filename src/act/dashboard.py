@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, predict, window_at
 from src.config import default_config
@@ -151,6 +152,8 @@ def csv_mode(rates):
     if events:
         idx = next((i for i in range(len(events) - 1, -1, -1) if events[i][0] <= end - WINDOW_SECONDS), -1)
         phase = events[idx][1] if idx >= 0 and (idx + 1 == len(events) or events[idx + 1][0] >= end) else None
+        if phase == "END":
+            phase = None
         st.caption(f"Recorded phase for this window · {phase or 'transition or unlabelled'}")
         st.dataframe(pd.DataFrame(events, columns=["Session time (s)", "Marked phase"]), hide_index=True)
     plot_signals(channels, end, WINDOW_SECONDS)
@@ -158,10 +161,57 @@ def csv_mode(rates):
         inference(channels, rates, end, "EDA", experimental=True)
 
 
+def phase_duration(seconds):
+    minutes, remaining = divmod(seconds, 60)
+    return f"{minutes}:{remaining:02d}"
+
+
+def live_protocol(receiver, phases, receiving):
+    if not phases:
+        return
+    with st.expander("Session plan", expanded=True):
+        st.caption("Personal pilot adapted from [PhysioNet's protocol]"
+                   "(https://physionet.org/content/wearable-device-dataset/1.0.1/#methods).")
+        st.write(" → ".join(f"{phase.title} ({phase_duration(phase.seconds)})" for phase in phases))
+        if receiver is None or receiver.capture is None:
+            for phase in phases:
+                st.markdown(f"**{phase.title}** · {phase.instructions}")
+            return
+
+        completed = bool(receiver.events and receiver.events[-1][1] == "END")
+        if completed:
+            st.success("Session marked complete. Save the recording below.")
+            return
+
+        index = len(receiver.events)
+        if index:
+            phase = phases[index - 1]
+            elapsed = max(0, int((receiver.latest_ms - receiver.events[-1][0]) / 1000))
+            remaining = max(0, phase.seconds - elapsed)
+            st.subheader(phase.title)
+            st.write(phase.instructions)
+            st.progress(min(1.0, elapsed / phase.seconds), text=f"{phase_duration(remaining)} remaining")
+            if phase == STROOP and receiving and remaining:
+                word, colour = STROOP_CARDS[(elapsed // 2) % len(STROOP_CARDS)]
+                st.markdown(f'<div style="font-size:2em;font-weight:bold;color:{colour}">{word}</div>',
+                            unsafe_allow_html=True)
+            if remaining == 0:
+                st.caption("Target time reached. Start the next phase when ready.")
+
+        next_phase = phases[index] if index < len(phases) else None
+        label = f"Start {next_phase.title.lower()}" if next_phase else "Finish session"
+        if st.button(label, disabled=not receiving or not receiver.capture or receiver.capture_stopped):
+            receiver.mark(next_phase.label if next_phase else "END")
+            st.rerun()
+
+
 def live_mode(rates, show_prediction):
     st.header("Live EmotiBit")
     st.caption("In Oscilloscope select the EmotiBit, then enable Output List → UDP.")
     receiver = st.session_state.get("receiver")
+    plan = st.selectbox("Recording protocol", (*PROTOCOLS, "Manual markers"), key="live_protocol_choice",
+                        disabled=receiver is not None and receiver.capture is not None)
+    slug, phases = PROTOCOLS.get(plan, (None, ()))
     start, stop = st.columns(2)
     if start.button("Start UDP receiver", disabled=receiver is not None):
         try:
@@ -175,6 +225,7 @@ def live_mode(rates, show_prediction):
         st.session_state.pop("receiver")
         st.rerun()
     if receiver is None:
+        live_protocol(None, phases, False)
         return
 
     @st.fragment(run_every=1.0)
@@ -182,27 +233,30 @@ def live_mode(rates, show_prediction):
         channels = receiver.poll(rates)
         status = receiver.status
         st.write(status)
-        if channels and status == "Receiving EmotiBit packets":
+        receiving = status == "Receiving EmotiBit packets"
+        live_protocol(receiver, phases, receiving)
+        if channels and receiving:
             end = (receiver.latest_ms - receiver.origin_ms) / 1000 + 1e-7
             plot_signals(channels, end, WINDOW_SECONDS)
             if show_prediction:
                 inference(channels, rates, end, "EDA", experimental=True)
         st.subheader("Save a local recording")
         if receiver.capture is None:
-            if st.button("Start CSV capture", disabled=status != "Receiving EmotiBit packets"):
+            if st.button("Start CSV capture", disabled=not receiving):
                 receiver.start_capture()
                 st.rerun()
         else:
             st.caption(f"{len(receiver.capture):,} packets captured")
             if receiver.capture_stopped:
                 st.warning("Capture reached its limit or the device clock restarted. Save the captured segment.")
-            phase = st.selectbox("Session event", PHASES)
-            if st.button("Mark event", disabled=not receiver.capture or receiver.capture_stopped):
-                receiver.mark(phase)
-                st.caption(f"Marked {phase}.")
+            if not phases:
+                phase = st.selectbox("Session event", PHASES)
+                if st.button("Mark event", disabled=not receiving or not receiver.capture or receiver.capture_stopped):
+                    receiver.mark(phase)
+                    st.caption(f"Marked {phase}.")
             if st.button("Stop and save local CSV", disabled=not receiver.capture):
                 try:
-                    path = receiver.save_capture(default_config.data_dir / "personal/raw")
+                    path = receiver.save_capture(default_config.data_dir / "personal/raw", protocol=slug)
                 except OSError as exc:
                     st.error(f"Could not save the capture: {exc}")
                 else:

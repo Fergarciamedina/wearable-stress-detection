@@ -19,20 +19,18 @@ You can move with the device within Wi-Fi range while the Mac stays in place. Fo
 
 ## Record a personal comparison
 
-Hongn et al. used a seated baseline and cognitive tasks between rest periods. Protocol V1 included a Stroop colour-word task, a modified Trier mental challenge, opinion tasks and subtraction. The authors ran aerobic and anaerobic cycling separately. [Study protocol](https://doi.org/10.1038/s41597-025-04845-9)
+Hongn et al. used seated rest, a modified Trier mental challenge with timed arithmetic, short opinion tasks and serial subtraction. The subtraction task started at 1022 and went down in steps of 13. Protocol V1 also included Stroop, which the authors removed in V2. The original exercise sessions used stationary cycling, with separate sustained aerobic and short maximal-effort anaerobic protocols. [PhysioNet methods](https://physionet.org/content/wearable-device-dataset/1.0.1/#methods)
 
-The following abbreviated pilot is a practical adaptation. Use the complete published method and match its tasks, timings and exercise equipment if claiming protocol replication.
+In **EmotiBit Live**, choose a recording protocol before selecting **Start CSV capture**. Each plan is an adapted pilot.
 
-| Block | Duration | Mark in the dashboard |
-| --- | ---: | --- |
-| Seated quietly | 3 min | REST |
-| Timed Stroop colour-word task while seated | 2 min | STRESS_TASK |
-| Seated recovery | 5 min | RECOVERY |
-| Timed serial subtraction while seated (optional second task) | 2 min | STRESS_TASK |
-| Seated recovery | 5 min | RECOVERY |
-| Separate session of comfortable walking or stationary cycling, after a seated baseline | 3 min | EXERCISE |
+| Recording protocol | Guided phases |
+| --- | --- |
+| **Mental arithmetic** | 3 min seated baseline → 2 min serial subtraction aloud → 5 min seated recovery |
+| **Stroop** | 3 min seated baseline → 2 min saying the ink colours of the on-screen words → 5 min seated recovery |
+| **Exercise** | 3 min seated baseline → 3 min steady walking or comfortable stationary cycling → 2 min seated recovery |
+| **Manual markers** | Select phase labels yourself. This mode also works for a short sensor check. |
 
-For each recording, mark **END** before saving. Start a new file for the exercise session so the conditions remain distinct. Keep the `*_events.csv` next to its matching recording, then select it as **Session events CSV** in replay. An event marks the start of a phase and uses the same device clock as the signal packets. Keep a short local note on the task, sensor placement, and perceived difficulty.
+Click the phase button when you actually start each activity. When the timer reaches zero it waits for you, so the CSV keeps the time of your action. Click **Finish session** to add the `END` marker and then save. Run exercise in a separate file. The file name includes the selected guided protocol, and `*_events.csv` records each phase on the device clock. In **EmotiBit CSV**, select the matching file as **Session events CSV** to see the phase labels during replay.
 
 Treat the task label as the intended condition. For personal evaluation, use windows entirely inside a marked phase. Report REST vs. STRESS_TASK metrics and the exercise false alarm rate separately. List recovery separately unless the evaluation protocol defines it as rest in advance. Keep the classifier fixed for the personal test. If tuning on personal data, use a different session to test. EmotiBit uses different hardware and sampling rates from Empatica E4, so the EDA score is exploratory. PPG and ACC are available as signal plots and contextual evidence.
 
