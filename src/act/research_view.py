@@ -40,8 +40,8 @@ def show_alarm_chart(data, *, public=False):
     data = data.assign(Method=data["Experiment"].map(EXPERIMENT_METHODS))
     x = alt.X("Experiment:N", title="Experiment", sort=list(EXPERIMENTS),
               axis=alt.Axis(labelAngle=0))
-    y = alt.Y("Rate:Q", title="Exercise windows flagged as stress (%)",
-              scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format=".0%"))
+    y = alt.Y("Rate:Q", title="Exercise windows flagged (%)",
+              scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format=".0%", tickCount=5))
     tooltip = ["Experiment:N", "Method:N", alt.Tooltip("Rate:Q", title="Alert rate", format=".2%")]
     if "Window count" in data:
         tooltip.append(alt.Tooltip("Window count:N", title="Alerts / valid windows"))
@@ -54,7 +54,10 @@ def show_alarm_chart(data, *, public=False):
     labels = base.mark_text(dy=-8, fontWeight="bold").encode(
         text=alt.Text("Rate:Q", format=".2%") if public else alt.Text("Window count:N")
     )
-    st.altair_chart((bars + labels).properties(height=220, width="container", title=heading))
+    st.altair_chart((bars + labels).properties(
+        height=220, width="container", title=heading,
+        autosize=alt.AutoSizeParams(type="fit-x", contains="padding"),
+    ))
 
 
 def show_public_analysis(root):
