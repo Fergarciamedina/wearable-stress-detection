@@ -1,7 +1,0 @@
-flowchart LR
-    Replay[PhysioNet replay] --> Window[30-second window]
-    CSV[EmotiBit CSV] --> Adapter[EmotiBit packet adapter]
-    Live[Oscilloscope UDP] --> Adapter
-    Adapter --> Window
-    Window --> Plots[EDA, PPG, and ACC plots]
-    Window --> Score[Optional Random Forest score]

@@ -8,4 +8,4 @@ Subject-level Macro-F1 averaged 0.443. See all three seeds and sensor sets in th
 
 ## Reproduce
 
-[Shared runner and instructions](../05_comparison/REPRODUCTION.md) · [Run configuration](../05_comparison/configs/factorial.yaml) · [Code guide](../../src/m00_majority/CODE_GUIDE.md)
+[Shared runner and instructions](../05_comparison/REPRODUCTION.md) · [Run configuration](../05_comparison/configs/factorial.yaml) · [Code guide](../../src/m00_majority/MAJORITY_CODE.md)

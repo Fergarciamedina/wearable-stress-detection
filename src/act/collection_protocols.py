@@ -1,6 +1,6 @@
 """Guided collection phases used by the personal EmotiBit pilot."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -11,25 +11,29 @@ class Phase:
     instructions: str
 
 
-REST = Phase("REST", "Seated baseline", 180,
-             "Sit quietly with your sensor wrist supported. Keep it still and breathe normally.")
-RECOVERY = Phase("RECOVERY", "Seated recovery", 300,
-                 "Put your wrist back in the baseline position and sit quietly.")
-SUBTRACTION = Phase("STRESS_TASK", "Serial subtraction", 120,
-                    "Start at 1022. Say each result aloud, subtracting 13 from the previous answer. "
-                    "Continue until the timer ends.")
-STROOP = Phase("STRESS_TASK", "Stroop colour-word task", 120,
-               "Say the ink colour of each word shown below. A new word appears every two seconds.")
-EXERCISE = Phase("EXERCISE", "Steady exercise", 180,
-                 "Walk or pedal a stationary bike at a comfortable, steady pace. "
-                 "Begin moving when this phase starts.")
-EXERCISE_RECOVERY = Phase("RECOVERY", "Exercise recovery", 120,
-                          "Stop the activity and sit quietly. Keep the sensor on.")
+REST = Phase("REST", "Sit and rest", 180,
+             "Rest your arm on the table. Stay still and breathe normally.")
+RECOVERY = Phase("RECOVERY", "Sit and rest again", 300,
+                 "Rest your arm on the table again. Stay still and breathe normally.")
+SUBTRACTION = Phase("STRESS_TASK", "Count backwards", 120,
+                    "Start at 1022. Subtract 13 and say the answer out loud. Keep subtracting 13 until the timer ends.")
+STROOP = Phase("STRESS_TASK", "Name the ink colour", 120,
+               "Say the colour you see. A new word appears every two seconds.")
+EXERCISE = Phase("EXERCISE", "Walk or pedal", 180,
+                 "Walk or pedal a stationary bike at a comfortable, steady pace until the timer ends.")
+EXERCISE_RECOVERY = Phase("RECOVERY", "Sit and rest again", 120,
+                          "Stop moving and sit down. Keep the sensor on.")
+
+QUICK_TEST = "5-minute demo"
 
 PROTOCOLS = {
     "Mental arithmetic": ("subtraction", (REST, SUBTRACTION, RECOVERY)),
     "Stroop": ("stroop", (REST, STROOP, RECOVERY)),
     "Exercise": ("exercise", (REST, EXERCISE, EXERCISE_RECOVERY)),
+    QUICK_TEST: ("quick", (
+        replace(REST, seconds=90), replace(SUBTRACTION, seconds=60),
+        replace(EXERCISE, seconds=60), replace(EXERCISE_RECOVERY, seconds=90),
+    )),
 }
 
 # (word, ink colour): a repeating set of incongruent stimuli for the pilot.

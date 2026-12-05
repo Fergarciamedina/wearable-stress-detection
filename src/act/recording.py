@@ -7,7 +7,7 @@ import tempfile
 
 
 class Recording:
-    def __init__(self, directory, source, protocol=None):
+    def __init__(self, directory, source, protocol=None, first_phase=None):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -24,6 +24,8 @@ class Recording:
         self.first_ms = None
         self.last_ms = None
         self.last_assessment_ms = None
+        self.first_phase = first_phase
+        self.last_rated_phase = None
 
     def append(self, packets):
         if not packets:
@@ -35,6 +37,9 @@ class Recording:
             self.first_ms = min(packet.end_ms for packet in packets)
         self.last_ms = max(self.last_ms or 0, max(packet.end_ms for packet in packets))
         self.bytes_written = self.signal_file.tell()
+        if self.first_phase is not None:
+            self.mark(self.first_phase)
+            self.first_phase = None
 
     def mark(self, phase):
         if self.last_ms is None:
@@ -63,13 +68,17 @@ class Recording:
         })
         self.last_assessment_ms = end_ms
 
-    def append_rating(self, rating):
+    def append_rating(self, rating, *, once_per_phase=False):
         if self.last_ms is not None:
+            current = self.events[-1] if self.events else None
+            if once_per_phase and self.last_rated_phase == current:
+                return
             self.sidecar("ratings", {
                 "emotibit_timestamp_ms": self.last_ms,
-                "phase": self.events[-1][1] if self.events else "",
+                "phase": current[1] if current else "",
                 "reported_stress_1_to_5": rating,
             })
+            self.last_rated_phase = current
 
     def sidecar(self, suffix, row):
         path = self.path.with_name(f"{self.path.stem}_{suffix}.csv")

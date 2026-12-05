@@ -259,11 +259,12 @@ class LiveReceiver:
         else:
             self.close_inputs()
 
-    def start_capture(self, directory, protocol=None):
+    def start_capture(self, directory, protocol=None, first_phase=None):
         with self.lock:
             if self.closed or not self.ready_to_record:
                 raise ValueError("Wait for EDA, PPG and all three accelerometer axes.")
-            self.capture = Recording(directory, "usb" if self.source == USB else "wifi", protocol)
+            self.capture = Recording(directory, "usb" if self.source == USB else "wifi",
+                                     protocol, first_phase)
             self.capture_stopped = False
             self.capture_error = None
 
@@ -281,6 +282,14 @@ class LiveReceiver:
         with self.lock:
             if self.capture is not None and not self.capture_stopped:
                 self.capture.append_rating(rating)
+
+    def advance_guided_phase(self, current, next_phase, rating):
+        with self.lock:
+            if (not self.capture or self.closed or self.capture_stopped or not self.ready_to_record
+                    or not self.events or self.events[-1] != current):
+                raise ValueError("Wait for the sensor to reconnect, then try again.")
+            self.capture.append_rating(rating, once_per_phase=True)
+            self.capture.mark(next_phase)
 
     def finish_capture(self):
         with self.lock:

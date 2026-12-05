@@ -18,8 +18,8 @@ class ProjectConfig:
 
     def __init__(self, data_root: Optional[str] = None):
         # 1. Determine base directories
-        self.code_dir = Path(__file__).resolve().parent.parent  # .../code
-        self.project_dir = self.code_dir.parent                # .../project
+        self.code_dir = Path(__file__).resolve().parent.parent  # Repository root
+        self.project_dir = self.code_dir.parent                # Workspace directory
 
         # 2. Determine data root
         if data_root:

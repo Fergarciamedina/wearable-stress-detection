@@ -9,7 +9,7 @@ and EXERCISE windows. Illustrates the k-NN (k=7) similarity search mechanism
 and explains why acute stress and physical exercise overlap in autonomic space.
 """
 
-import os
+import json
 import sys
 from pathlib import Path
 
@@ -107,8 +107,7 @@ def main():
     print(f"  PC2 Explained Variance: {var_pc2:.2f}%")
     print(f"  Cumulative (PC1 + PC2): {total_var:.2f}%")
 
-    # Pick an illustrative exercise query window to demonstrate k-NN (k=7) retrieval
-    # Select an exercise point close to the border of stress cluster
+    # Show one exercise query as a retrieval example.
     ex_mask = (y_vis == 2)
     X_ex_2d = X_2d[ex_mask]
     # Pick a point in the exercise set
@@ -121,8 +120,8 @@ def main():
     nn_engine = NearestNeighbors(n_neighbors=8, metric="euclidean")
     nn_engine.fit(X_vis_scaled)
     distances, neighbor_indices = nn_engine.kneighbors(query_point_20d)
-    # Exclude self (index 0)
-    retrieved_neighbors_idx = neighbor_indices[0][1:8]
+    # Remove the query itself, including when identical feature vectors tie.
+    retrieved_neighbors_idx = neighbor_indices[0][neighbor_indices[0] != query_global_idx][:7]
     retrieved_labels = y_vis[retrieved_neighbors_idx]
 
     label_names = {0: "REST", 1: "STRESS", 2: "EXERCISE"}
@@ -130,7 +129,7 @@ def main():
     print(f"\nIllustrative k-NN (k=7) Retrieval for Exercise Query Window:")
     print(f"  Retrieved Neighbors: {retrieved_breakdown}")
     ex_frac = np.mean(retrieved_labels == 2)
-    print(f"  Exercise Fraction: {ex_frac * 100:.1f}% (Threshold: 40.0% -> H2 Alarm Suppressed!)")
+    print(f"  Exercise fraction: {ex_frac * 100:.1f}% (H2 exercise threshold: 40.0%)")
 
     # Plotting
     fig, ax = plt.subplots(figsize=(11, 7.5), dpi=300)
@@ -168,24 +167,10 @@ def main():
                c=c_query, marker="*", s=260, edgecolors="black", linewidths=1.2,
                label="Query Window (Physical Exercise Challenge)", zorder=6)
 
-    # Annotations & Titles
-    ax.set_title("2D PCA Projection of 20-Dimensional Physiological Vector Space\n(10 EDA + 10 PPG Features on PhysioNet Cohort)",
+    ax.set_title("PhysioNet feature overlap by protocol label\nPCA on 10 EDA + 10 PPG features",
                  fontsize=14, fontweight="bold", pad=15)
-    ax.set_xlabel(f"Principal Component 1 ({var_pc1:.1f}% Explained Variance)", fontsize=12, labelpad=10)
-    ax.set_ylabel(f"Principal Component 2 ({var_pc2:.1f}% Explained Variance)", fontsize=12, labelpad=10)
-
-    # Annotations explaining overlap
-    ax.annotate("Autonomic Overlap Zone\n(Sympathetic Hyperarousal:\nHR ↑, HRV ↓, Tonic Conductance ↑)",
-                xy=(1.5, -0.8), xytext=(3.0, -3.8),
-                arrowprops=dict(arrowstyle="->", color="#333333", lw=1.2),
-                bbox=dict(boxstyle="round,pad=0.5", fc="#fff3cd", ec="#ffeeba", alpha=0.9),
-                fontsize=9.5, fontweight="semibold")
-
-    ax.annotate("H2 Decision: Exercise fraction = 85.7% (≥ 40%)\n→ False Stress Alarm Suppressed",
-                xy=(query_point_2d[0], query_point_2d[1]), xytext=(query_point_2d[0]-3.5, query_point_2d[1]+2.0),
-                arrowprops=dict(arrowstyle="->", color=c_query, lw=1.5),
-                bbox=dict(boxstyle="round,pad=0.5", fc="#e8f4f8", ec="#b8daff", alpha=0.95),
-                fontsize=9.5, fontweight="bold", color="#0c5460")
+    ax.set_xlabel(f"PC1 score ({var_pc1:.2f}% explained variance)", fontsize=12, labelpad=10)
+    ax.set_ylabel(f"PC2 score ({var_pc2:.2f}% explained variance)", fontsize=12, labelpad=10)
 
     ax.grid(True, linestyle=":", alpha=0.5, color="#888888")
     ax.legend(loc="upper right", frameon=True, framealpha=0.95, facecolor="#ffffff", edgecolor="#cccccc", fontsize=9.5)
@@ -199,6 +184,8 @@ def main():
     fig.savefig(out_png, dpi=300)
     fig.savefig(out_svg, format="svg")
     plt.close(fig)
+    svg_lines = out_svg.read_text().splitlines()
+    out_svg.write_text("\n".join(line.rstrip() for line in svg_lines) + "\n")
 
     print(f"\nVisualizations saved successfully:")
     print(f"  PNG: {out_png}")
@@ -206,7 +193,6 @@ def main():
 
     # Write summary metadata
     meta_path = out_dir / "pca_summary.json"
-    import json
     with open(meta_path, "w") as f:
         json.dump({
             "total_windows_extracted": int(len(X_rest) + len(X_stress) + len(X_exercise)),
@@ -220,6 +206,7 @@ def main():
             "k_neighbors": 7,
             "query_exercise_fraction": float(round(ex_frac, 4))
         }, f, indent=2)
+        f.write("\n")
     print(f"  Metadata: {meta_path}")
 
 if __name__ == "__main__":

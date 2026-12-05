@@ -8,4 +8,4 @@ The highest 1D CNN mean subject Macro-F1 was 0.506 with PPG. Its fusion score wa
 
 ## Reproduce
 
-[Shared runner and instructions](../05_comparison/REPRODUCTION.md) · [Run configuration](../05_comparison/configs/factorial.yaml) · [Code guide](../../src/m02_cnn1d/CODE_GUIDE.md)
+[Shared runner and instructions](../05_comparison/REPRODUCTION.md) · [Run configuration](../05_comparison/configs/factorial.yaml) · [Code guide](../../src/m02_cnn1d/CNN1D_CODE.md)

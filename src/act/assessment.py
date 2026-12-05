@@ -12,6 +12,7 @@ from src.evaluation.metrics import compute_binary_metrics, compute_exercise_far
 
 
 STRIDE_SECONDS = 15
+WINDOW_METHODS = {"baseline": "E0", "H1": "E1", "H2": "E2", "fusion": "E3"}
 STATE_ACTIONS = {
     "Uncertain": "Wait for a usable window. If this persists, check sensor contact and keep the wrist steady briefly.",
     "No stress signal": "Continue your activity. No stress prompt is needed for this window.",
@@ -67,7 +68,7 @@ def assess(checkpoint, context, channels, rates, end, *, personal):
             result.movement = movement.is_high_movement(np.column_stack(axes))
             result.h1 = int(result.binary and not result.movement)
 
-        if not personal and checkpoint["sensor_config"] == context["sensor_set"]:
+        if checkpoint["sensor_config"] == context["sensor_set"] and context.get("similarity") is not None:
             similarity = context["similarity"]
             result.exercise_neighbors = similarity.knn.query_vote(features)["exercise_frac"]
             result.h2 = int(result.binary and result.exercise_neighbors < similarity.ex_threshold)
@@ -80,7 +81,7 @@ def assess(checkpoint, context, channels, rates, end, *, personal):
             "Wrist movement crossed the H1 threshold. Physical activity could explain the stress signal."
             if result.binary else "Wrist movement crossed the H1 threshold. The base model did not flag stress."
         )
-    elif result.binary and result.h2 == 0:
+    elif not personal and result.binary and result.h2 == 0:
         result.reason = "The model flagged stress and the proportion of exercise neighbors crossed the H2 threshold."
     elif result.binary and result.movement is None:
         result.reason = "The model flagged stress. Movement context is unavailable for this window."
@@ -128,6 +129,24 @@ def sense_summary(channels, rates, end):
     return eda, None
 
 
+def device_face_angle(channels, rates, end, face_sign=1):
+    """Return the marked face's angle from vertical up, using steady acceleration."""
+    tags = ("AX", "AY", "AZ")
+    try:
+        axes = np.column_stack([
+            uniform_signal(channels, tag, end, rates.get(tag, 0), duration=2) for tag in tags
+        ])
+    except ValueError:
+        return None
+    upwards = axes.mean(axis=0)
+    motion = np.sqrt(np.mean(np.sum((axes - upwards) ** 2, axis=1)))
+    magnitude = np.linalg.norm(upwards)
+    if not 0.8 <= magnitude <= 1.2 or motion > 0.12:
+        return None
+    cosine = np.clip(face_sign * upwards[2] / magnitude, -1, 1)
+    return round(np.degrees(np.arccos(cosine)))
+
+
 def evaluate_personal(checkpoint, context, channels, rates, events, duration):
     """Score only windows that fall entirely inside a marked phase."""
     rows = []
@@ -138,23 +157,24 @@ def evaluate_personal(checkpoint, context, channels, rates, events, duration):
         for end in np.arange(max(0, start) + 30, stop + 1e-7, STRIDE_SECONDS):
             result = assess(checkpoint, context, channels, rates, end, personal=True)
             rows.append({"end_s": round(end, 3), "phase": phase, "score": result.score,
-                         "baseline": result.binary, "H1": result.h1, "state": result.state})
+                         "baseline": result.binary, "H1": result.h1, "H2": result.h2,
+                         "fusion": result.fusion, "exercise_neighbors": result.exercise_neighbors,
+                         "state": result.state})
     return rows
 
 
 def session_metrics(rows):
-    """Publish class metrics only when both protocol labels are represented."""
+    """Compare available methods on common windows and require both labels for class metrics."""
     summary = []
-    paired = [row for row in rows if row["baseline"] is not None and row["H1"] is not None]
-    methods = ("baseline", "H1") if paired else ("baseline",)
-    eligible = paired or rows
+    methods = [method for method in WINDOW_METHODS if any(row.get(method) is not None for row in rows)]
+    eligible = [row for row in rows if all(row.get(method) is not None for method in methods)]
     for method in methods:
-        core = [r for r in eligible if r["phase"] in {"REST", "STRESS_TASK"} and r[method] is not None]
-        exercise = [r[method] for r in eligible if r["phase"] == "EXERCISE" and r[method] is not None]
+        core = [r for r in eligible if r["phase"] in {"REST", "STRESS_TASK"}]
+        exercise = [r[method] for r in eligible if r["phase"] == "EXERCISE"]
         labels = [int(r["phase"] == "STRESS_TASK") for r in core]
         metrics = (compute_binary_metrics(labels, [r[method] for r in core]) if len(set(labels)) == 2 else {})
         summary.append({
-            "Method": method, "Scored rest/task windows": len(core),
+            "Method": WINDOW_METHODS[method], "Scored rest/task windows": len(core),
             "Macro-F1": metrics.get("macro_f1"), "Balanced accuracy": metrics.get("balanced_acc"),
             "TN": metrics.get("tn"), "FP": metrics.get("fp"), "FN": metrics.get("fn"), "TP": metrics.get("tp"),
             "Exercise windows": len(exercise),

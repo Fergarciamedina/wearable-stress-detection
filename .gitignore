@@ -74,7 +74,10 @@ reports/
 /research/05_comparison/results/*
 !/research/05_comparison/results/physionet_factorial.csv
 !/research/05_comparison/results/movement_context.csv
-!/research/05_comparison/results/README.md
+!/research/05_comparison/results/PUBLIC_RESULTS.md
 
 # Raw and derived data staged locally
+!/research/data/
+/research/data/*
+!/research/data/DATASET_CITATION.md
 /research/data/sources/

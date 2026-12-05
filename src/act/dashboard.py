@@ -1,5 +1,6 @@
 """Streamlit application for PhysioNet replay, EmotiBit CSV, and live EmotiBit."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -12,11 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 import pandas as pd
 import streamlit as st
+import altair as alt
 
-from src.act.assessment import Assessment, assess, evaluate_personal, sense_summary, session_metrics
-from src.act.collection_protocols import PROTOCOLS, STROOP, STROOP_CARDS, SUBTRACTION
+from src.act.assessment import (
+    Assessment, WINDOW_METHODS, assess, device_face_angle, evaluate_personal, sense_summary, session_metrics,
+)
+from src.act.collection_protocols import PROTOCOLS, QUICK_TEST, STROOP, STROOP_CARDS, SUBTRACTION
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
 from src.act.local_feedback import compare_feedback
+from src.act.research_view import exercise_alarms, show_alarm_chart, show_live_exercise, show_public_analysis
 from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, window_at
 from src.config import default_config
@@ -27,23 +32,76 @@ st.set_page_config(page_title="Wearable Stress Lab", layout="wide")
 st.title("Wearable Stress Detection")
 st.caption("See what your wrist signals suggest and how movement changes the response.")
 views = ("PhysioNet", "EmotiBit CSV", "EmotiBit Live")
-default_view = {"csv": 1, "live": 2}.get(st.query_params.get("view"), 0)
-mode = st.sidebar.radio("Signal source", views, index=default_view)
-st.sidebar.caption("Choose a public recording, your own CSV, or the live sensor. Each view uses the same Sense–Think–Act flow.")
-load_model = st.cache_resource(show_spinner=False)(load_checkpoint)
+default_view = {"csv": "EmotiBit CSV", "live": "EmotiBit Live"}.get(st.query_params.get("view"), views[0])
+st.session_state.setdefault("signal_source", default_view)
+mode = st.sidebar.radio("Signal source", views, key="signal_source")
+rail = st.sidebar.empty()
+GUIDED_PAIR = "Two guided tests"
 
 
-def plot_signals(channels, end, duration):
+def show_device_orientation(channels, rates, end):
+    face_sign = st.session_state.get("orientation_face_sign")
+    angle = device_face_angle(channels, rates, end, face_sign or 1)
+    face = "LED side" if face_sign is not None else "+Z face"
+
+    if angle is None:
+        st.caption("Hold the sensor still for two seconds to read its orientation.")
+    else:
+        if angle <= 25:
+            pose = "Facing up"
+        elif angle >= 155:
+            pose = "Facing down"
+        elif 65 <= angle <= 115:
+            pose = "Sideways"
+        else:
+            pose = "Tilted up" if angle < 90 else "Tilted down"
+
+        st.markdown(f"**{pose}** · {face}")
+        st.markdown(f"""
+<div role="img" aria-label="{face} is {angle} degrees from vertical up. The teal edge marks that face."
+     style="position:relative; height:152px; border:1px solid #8b97a855; border-radius:10px;">
+  <span style="position:absolute; top:8px; left:12px; font-size:.8rem;">↑ Up</span>
+  <span style="position:absolute; bottom:8px; left:12px; font-size:.8rem;">↓ Floor</span>
+  <div style="position:absolute; left:56%; top:50%; width:96px; height:22px;
+              transform:translate(-50%,-50%) rotate({angle}deg);
+              background:#253547; border:1px solid #61748a; border-top:5px solid #36c9b7;
+              border-radius:5px; box-shadow:0 2px 4px #0003;">
+    <span aria-hidden="true" style="position:absolute; left:40px; top:-29px;
+          color:#148579; font-size:19px; font-weight:bold;">↑</span>
+    <span aria-hidden="true" style="position:absolute; right:8px; top:4px;
+          width:5px; height:5px; border-radius:50%; background:#d5fff9;"></span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+        st.caption(f"Side view relative to gravity · {angle}° from up. The teal edge marks the {face}.")
+
+    if mode == "EmotiBit Live":
+        label = "Set LED side reference" if face_sign is None else "Recalibrate LED side"
+        with st.popover(label):
+            st.write("Place the EmotiBit flat on a table with its status lights facing up. "
+                     "Keep it still for two seconds.")
+            ready = angle is not None and min(angle, 180 - angle) <= 20
+            if st.button("Set this side as up", disabled=not ready):
+                st.session_state.orientation_face_sign = (face_sign or 1) * (1 if angle < 90 else -1)
+                st.rerun()
+    elif face_sign is None:
+        st.caption("Use the LED reference in EmotiBit Live to identify the physical face.")
+
+
+def plot_signals(channels, rates, end, duration):
     ppg = next((tag for tag in ("PG", "PI", "PR") if tag in channels), None)
     panes = st.columns(3)
     groups = (
-        ("EDA · skin conductance (µS)", ("EA",)),
-        ("PPG · optical pulse" + (f" ({ppg})" if ppg else ""), (ppg,) if ppg else ()),
-        ("ACC · acceleration (g)", ("AX", "AY", "AZ")),
+        ("EDA · skin conductance", ("EA",), "Skin conductance (µS)"),
+        ("PPG · optical pulse" + (f" ({ppg})" if ppg else ""), (ppg,) if ppg else (),
+         "BVP amplitude (a.u.)" if mode == "PhysioNet" else "Optical pulse (sensor counts)"),
+        ("ACC · accelerometer", ("AX", "AY", "AZ"), "Acceleration (g)"),
     )
-    for pane, (title, tags) in zip(panes, groups):
+    for pane, (title, tags, axis_label) in zip(panes, groups):
         with pane:
             st.subheader(title)
+            if tags == ("AX", "AY", "AZ") and mode != "PhysioNet":
+                show_device_orientation(channels, rates, end)
             series = {
                 tag: pd.Series(values, index=times)
                 for tag, times, values in window_at(channels, end, tags, duration)
@@ -51,30 +109,81 @@ def plot_signals(channels, end, duration):
             }
             if series:
                 frame = pd.DataFrame(series)
-                frame.index.name = "Session time (s)"
-                st.line_chart(frame, height=205)
+                frame.index.name = "Time (s)"
+                trace = frame.reset_index().melt("Time (s)", var_name="Channel", value_name="Signal")
+                st.altair_chart(alt.Chart(trace).mark_line().encode(
+                    x=alt.X("Time (s):Q", title="Session time (s)", scale=alt.Scale(zero=False)),
+                    y=alt.Y("Signal:Q", title=axis_label, scale=alt.Scale(zero=False)),
+                    color=alt.Color("Channel:N", legend=alt.Legend(title="ACC axis") if len(tags) > 1 else None),
+                    tooltip=[alt.Tooltip("Time (s):Q", format=".2f"), "Channel:N",
+                             alt.Tooltip("Signal:Q", title=axis_label, format=".3f")],
+                ).properties(height=205, width="container"))
                 st.caption(" · ".join(f"{tag}: {len(values):,} samples" for tag, values in series.items()))
             else:
                 st.caption("No samples in this interval.")
+
+
+@st.cache_resource(show_spinner=False)
+def load_model(path, modified_ns):
+    return load_checkpoint(path)
 
 
 def models_for(sensor):
     root = default_config.checkpoints_dir
     base = root / f"deploy_RF_{sensor}.pkl"
     context = root / "deploy_dashboard_context.pkl"
+    compatible = root / f"deploy_dashboard_context_{sensor}.pkl"
+    if compatible.is_file():
+        context = compatible
     try:
-        return (load_model(base) if base.is_file() else None,
-                load_model(context) if context.is_file() else None)
+        return (load_model(base, base.stat().st_mtime_ns) if base.is_file() else None,
+                load_model(context, context.stat().st_mtime_ns) if context.is_file() else None)
     except (OSError, ImportError, AttributeError, TypeError, ValueError) as error:
         st.warning(f"Could not open the local models: {error}")
         return None, None
 
 
-def binary_label(value):
-    return {0: "Non-stress", 1: "Stress"}.get(value, "—")
+def model_comparison(result, checkpoint, context, sensor_set, personal):
+    base_signals = {"EDA": "EDA", "PPG": "PPG", "EDA+PPG": "EDA + PPG"}
+    base = base_signals[sensor_set]
+    reference = base if personal else base_signals[context["sensor_set"]] if context else base
+    matches = context and context["sensor_set"] == sensor_set and context.get("similarity") is not None
+    reference_missing = "The matching public similarity reference is missing."
+    if matches:
+        reference_missing = "Waiting for a usable base-model window."
+    elif context and not personal:
+        reference_missing = f"Select {reference} in Model inputs."
+
+    base_detail = "Random Forest score before movement or similarity checks."
+    if result.binary is None:
+        base_detail = "Random Forest model file is missing." if checkpoint is None else result.reason
+    h1_detail = {
+        True: "Wrist movement crossed the threshold. H1 holds the stress prompt.",
+        False: "Wrist movement stayed below the threshold.",
+    }.get(result.movement, "A usable base-model and accelerometer window are required." if context
+          else "Movement reference file is missing.")
+    h2_detail = (f"{result.exercise_neighbors:.0%} of the nearest public windows were from exercise sessions."
+                 if result.exercise_neighbors is not None else reference_missing)
+    fusion_detail = "Combines the movement and similarity decisions."
+    if result.h2 is None:
+        fusion_detail = reference_missing
+    elif result.h1 is None:
+        fusion_detail = "Waiting for a usable accelerometer window."
+
+    rows = (
+        ("E0 · Random Forest", base, result.binary, base_detail),
+        ("E1 · Movement (H1)", f"{base} + ACC", result.h1, h1_detail),
+        ("E2 · Similarity (H2)", reference, result.h2, h2_detail),
+        ("E3 · Fusion (H1 + H2)", f"{reference} + ACC", result.fusion, fusion_detail),
+    )
+    return pd.DataFrame([
+        {"Method": method, "Sensor inputs": signals,
+         "Result": {0: "Non-stress", 1: "Stress"}.get(value, "Unavailable"), "What it means": detail}
+        for method, signals, value, detail in rows
+    ])
 
 
-def show_assessment(channels, rates, end, sensor_set, *, personal, waiting=None, activity=None):
+def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting=None, activity=None):
     checkpoint, context = models_for(sensor_set) if waiting is None else (None, None)
     if waiting is None:
         eda, pulse = sense_summary(channels, rates, end)
@@ -83,55 +192,42 @@ def show_assessment(channels, rates, end, sensor_set, *, personal, waiting=None,
         eda = pulse = None
         result = Assessment("Uncertain", waiting)
 
-    sense, think, act = st.columns([1, 1.25, 1.15])
-    with sense, st.container(border=True):
-        st.subheader("Sense · Measure")
-        st.metric("Pulse estimate", f"{pulse} bpm" if pulse is not None else "—")
-        st.metric("Skin conductance", f"{eda:.2f} µS" if eda is not None else "—")
-        motion = {True: "High", False: "Low"}.get(result.movement, "—")
-        st.metric("Wrist movement", motion)
-        if pulse is None:
-            st.caption("Pulse needs a clear optical signal.")
-    with think, st.container(border=True):
-        st.subheader("Think · Estimate")
-        state_display = {
-            "No stress signal": st.success, "Possible mental stress": st.warning,
-            "Possible physical exertion": st.info, "Uncertain": st.info,
-        }[result.state]
-        state_display(result.state)
-        st.write(result.reason)
-        if result.score is not None:
-            st.metric("Base model stress score", f"{result.score:.0%}")
-        if activity and activity != "END":
-            st.caption(f"Recorded activity · {activity}")
-        if personal:
-            st.caption("Random Forest with skin conductance. Transfer from the public wristband is exploratory.")
-        elif waiting is None:
-            st.caption(f"Random Forest · {sensor_set} · public deployment replay")
-    with act, st.container(border=True):
-        st.subheader("Act · Respond")
-        st.write(result.action)
-        st.caption("The guidance uses the signal estimate and movement context.")
+    with rail.container(), st.container(key="sta-sidebar"):
+        with st.container(border=True):
+            st.subheader("Sense · Measure")
+            pulse_label = f"{pulse} bpm" if pulse is not None else "—"
+            eda_label = f"{eda:.2f} µS" if eda is not None else "—"
+            motion = {True: "High", False: "Low"}.get(result.movement, "—")
+            st.markdown(f"**Pulse** · {pulse_label}  \n**Skin conductance** · {eda_label}  \n**Movement** · {motion}")
+        with st.container(border=True):
+            st.subheader("Think · Estimate")
+            state_display = {
+                "No stress signal": st.success, "Possible mental stress": st.warning,
+                "Possible physical exertion": st.info, "Uncertain": st.info,
+            }[result.state]
+            state_display(result.state)
+            if result.score is not None:
+                st.markdown(f"**E0 stress score** · {result.score:.0%}")
+            st.caption(result.reason)
+            if activity and activity != "END":
+                st.caption(f"Recorded activity · {activity}")
+        with st.container(border=True):
+            st.subheader("Act · Respond")
+            st.write(result.action)
+            if personal:
+                st.caption("Uses the E1 movement decision. E2 and E3 are shown for evaluation.")
 
     if waiting is None:
-        with st.expander("Signal traces"):
-            plot_signals(channels, end, WINDOW_SECONDS)
-        with st.expander("Model comparison and signal quality"):
-            st.write("The classifier has two outputs. Movement and similarity can change when the app issues a stress prompt.")
-            decisions = [
-                ("Base model", result.binary, "Random Forest"),
-                ("H1 · Movement", result.h1, {True: "Above threshold", False: "Below threshold"}.get(result.movement, "No usable movement window or H1 artifact")),
-                ("H2 · Similarity", result.h2,
-                 f"{result.exercise_neighbors:.0%} exercise neighbors" if result.exercise_neighbors is not None
-                 else "Requires the matching public EDA + PPG feature space"),
-                ("Fusion · H1 + H2", result.fusion, "Uses both contextual checks when available"),
-            ]
-            st.dataframe(pd.DataFrame([
-                {"Method": name, "Binary output": binary_label(value), "Evidence": explanation}
-                for name, value, explanation in decisions
-            ]), hide_index=True)
+        with st.expander("Model comparison and signal quality", expanded=True):
+            st.caption(f"30-second window ending at {end:.1f} s")
+            st.caption("EDA measures skin conductance, PPG measures optical pulse and ACC measures movement.")
+            if personal:
+                st.caption("E2 compares EDA against a public EDA-only reference. The EmotiBit pulse is displayed in Sense. Personal transfer is exploratory.")
+            st.dataframe(model_comparison(result, checkpoint, context, sensor_set, personal), hide_index=True)
             if not personal:
-                st.caption("Replay uses models fitted on the public cohort. The held-out benchmark below is the independent evaluation.")
+                st.caption("Replay shows deployment predictions. The held-out benchmark below provides independent evaluation.")
+        with st.expander("Signal traces"):
+            plot_signals(channels, rates, end, WINDOW_SECONDS)
         with st.expander("ACT research · Compare feedback"):
             st.caption("Compare the displayed rule with a local model using the state and movement labels. This is separate from the live guidance.")
             if st.button("Compare with the on-device model", disabled=sys.platform != "darwin"):
@@ -184,31 +280,12 @@ def load_public(root, subject, activity):
     return loader.load_subject_exercise_session(subject, activity)
 
 
-def public_results():
-    metrics = default_config.code_dir / "research/05_comparison/results/physionet_factorial.csv"
-    with st.expander("Public test results · held-out participants"):
-        data = pd.read_csv(metrics)
-        selected = data.groupby(["model", "sensor_config"], as_index=False)[
-            ["macro_f1_subject_mean", "balanced_acc", "exercise_far"]
-        ].mean().round(3)
-        st.dataframe(selected.rename(columns={"macro_f1_subject_mean": "Macro-F1",
-                                             "balanced_acc": "Balanced accuracy",
-                                             "exercise_far": "Exercise false alarm rate"}),
-                     hide_index=True)
-        st.caption("Mean across three seeds. Exercise is a separate challenge set for a binary REST/STRESS classifier.")
-    with st.expander("Research results · movement and similarity"):
-        path = default_config.code_dir / "research/05_comparison/results/movement_context.csv"
-        st.dataframe(pd.read_csv(path)[["description", "macro_f1_mean", "balanced_acc_mean", "exercise_far_mean"]],
-                     hide_index=True)
-        st.caption("These are the recorded public H1 and H2 results across held-out folds.")
-
-
-def public_mode():
+def public_mode(rail):
+    show_public_analysis(default_config.code_dir / "research/05_comparison")
     st.header("PhysioNet replay")
     wearable = default_config.raw_data_dir / "Wearable_Dataset"
     if not wearable.is_dir():
-        show_assessment({}, {}, 0, "EDA+PPG", personal=False, waiting="Install the public dataset to replay a session.")
-        public_results()
+        show_assessment(rail, {}, {}, 0, "EDA+PPG", personal=False, waiting="Install the public dataset to replay a session.")
         return
     st.subheader("Recorded signal replay")
     activity = st.sidebar.selectbox("Session type", ("STRESS", "AEROBIC", "ANAEROBIC"))
@@ -232,54 +309,136 @@ def public_mode():
         phase = f"{activity.title()} exercise"
     sensor_set = st.sidebar.selectbox("Model inputs", ("EDA+PPG", "EDA", "PPG") if "PG" in channels else ("EDA",))
     rates = {"EA": session["eda_fs"], "PG": session["bvp_fs"], **dict.fromkeys(("AX", "AY", "AZ"), session["acc_fs"])}
-    show_assessment(channels, rates, end, sensor_set, personal=False, activity=phase)
-    public_results()
+    show_assessment(rail, channels, rates, end, sensor_set, personal=False, activity=phase)
 
 
-def read_uploads(files, rates):
-    key = tuple(file.file_id for file in files), tuple(rates.items())
+def recording_id(file):
+    return (file, file.stat().st_mtime_ns) if isinstance(file, Path) else file.file_id
+
+
+def recording_bytes(file):
+    return file.read_bytes() if isinstance(file, Path) else file.getvalue()
+
+
+def read_recordings(files, rates):
+    key = tuple(recording_id(file) for file in files), tuple(rates.items())
     previous = st.session_state.get("personal_signals")
     if previous is None or previous[0] != key:
-        decoded = open_csv_files([file.getvalue() for file in files], rates)
+        decoded = open_csv_files([recording_bytes(file) for file in files], rates)
         st.session_state.personal_signals = (key, decoded)
     return st.session_state.personal_signals[1]
 
 
-def csv_mode(rates):
-    st.header("EmotiBit CSV replay")
-    files = st.file_uploader("EmotiBit recording CSV or DataParser channel CSVs from one session",
-                             type="csv", accept_multiple_files=True)
-    if not files:
-        show_assessment({}, {}, 0, "EDA", personal=True, waiting="Add a recording to see its results.")
-        return
-    events_file = st.file_uploader("Matching phase markers CSV (optional)", type="csv")
+def matching_events(recording):
+    return recording.with_name(f"{recording.stem}_events.csv")
+
+
+def recording_label(path):
+    if path is None:
+        return "Choose a test or upload a CSV"
     try:
-        channels, origin_ms = read_uploads(files, rates)
-        events = read_events(events_file.getvalue(), origin_ms) if events_file else []
-    except (ValueError, UnicodeError) as exc:
+        prefix, stamp, _ = path.stem.rsplit("-", 2)
+        timestamp = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).astimezone()
+    except ValueError:
+        return path.name
+    label = {
+        "subtraction": "Counting test", "exercise": "Movement test",
+        "quick": "5-minute demo", "stroop": "Colour test",
+    }.get(prefix.rsplit("-", 1)[-1], "EmotiBit recording")
+    return f"{label} · {timestamp:%b %d, %H:%M}"
+
+
+def open_saved_tests():
+    st.session_state.signal_source = "EmotiBit CSV"
+    st.query_params["view"] = "csv"
+
+
+def show_session_results(rows):
+    frame = pd.DataFrame(rows)
+    metrics = pd.DataFrame(session_metrics(rows))
+    if metrics.empty or not (metrics["Scored rest/task windows"] + metrics["Exercise windows"]).any():
+        st.info("There are no comparable rest, task or exercise windows with usable signals.")
+    else:
+        st.dataframe(metrics, hide_index=True)
+    alarms = exercise_alarms(frame, WINDOW_METHODS)
+    if not alarms.empty:
+        show_alarm_chart(alarms)
+        st.caption("Personal recording. Each count uses the same eligible windows inside its marked exercise phase.")
+    window_counts = frame.groupby("phase", sort=False).agg(
+        complete=("end_s", "size"), scored=("score", "count")
+    )
+    window_counts["Excluded by E0 quality checks"] = window_counts["complete"] - window_counts["scored"]
+    st.dataframe(window_counts.reset_index().rename(columns={
+        "phase": "Recorded phase", "complete": "Complete windows", "scored": "E0 scored",
+    }), hide_index=True)
+
+    if frame["score"].notna().any():
+        timeline_data = frame.assign(phase=frame["phase"].map({
+            "REST": "Rest", "STRESS_TASK": "Arithmetic / cognitive task",
+            "EXERCISE": "Exercise", "RECOVERY": "Recovery",
+        }))
+        timeline = alt.Chart(timeline_data).mark_point(filled=True, size=50).encode(
+            x=alt.X("end_s:Q", title="Window end (seconds)"),
+            y=alt.Y("score:Q", title="E0 stress score (%)", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            color=alt.Color("phase:N", title="Recorded phase"),
+            tooltip=[alt.Tooltip("end_s:Q", title="Window end (s)"), alt.Tooltip("phase:N", title="Phase"),
+                     alt.Tooltip("score:Q", title="E0 score", format=".0%"), "state:N"],
+        )
+        threshold = alt.Chart(pd.DataFrame({"threshold": [0.5]})).mark_rule(
+            strokeDash=[4, 4], color="#687485"
+        ).encode(y="threshold:Q")
+        st.altair_chart((timeline + threshold).properties(height=210, width="container", title="Stress score by recorded phase"))
+        st.caption("The dashed line marks E0’s 50% decision threshold. Missing points indicate windows rejected by its signal checks.")
+    st.download_button("Download window predictions", frame.rename(columns=WINDOW_METHODS).to_csv(index=False),
+                       file_name="personal-window-results.csv", mime="text/csv")
+
+
+def csv_mode(rail, rates):
+    st.header("EmotiBit CSV replay")
+    try:
+        directory = default_config.data_dir / "personal" / "raw"
+        local = sorted((path for path in directory.glob("emotibit-*.csv") if matching_events(path).is_file()),
+                       key=lambda path: path.stat().st_mtime_ns, reverse=True)
+        selected = None
+        if local:
+            selected = st.selectbox("Saved test on this Mac", [None, *local], format_func=recording_label)
+        if selected:
+            files, events_file = [selected], matching_events(selected)
+            if selected.name.startswith(("emotibit-usb-quick-", "emotibit-wifi-quick-")):
+                st.caption("Short demo. Compare its phases separately from the two standard tests.")
+        else:
+            files = st.file_uploader("EmotiBit recording CSV or DataParser channel CSVs from one session",
+                                     type="csv", accept_multiple_files=True)
+            if not files:
+                show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Choose a saved test or add a recording.")
+                return
+            events_file = st.file_uploader("Matching phase markers CSV (optional)", type="csv")
+        channels, origin_ms = read_recordings(files, rates)
+        events = read_events(recording_bytes(events_file), origin_ms) if events_file else []
+        session_key = (recording_id(files[0]), recording_id(events_file)) if events else None
+    except (OSError, ValueError, UnicodeError) as exc:
         st.error(str(exc))
         return
     end = replay_end(channels)
     phase = next((tag for (start, tag), (stop, _) in zip(events, events[1:])
                   if start <= end - WINDOW_SECONDS and end <= stop), None)
-    _, checkpoint, context = show_assessment(channels, rates, end, "EDA", personal=True, activity=phase)
+    _, checkpoint, context = show_assessment(rail, channels, rates, end, "EDA", personal=True, activity=phase)
     if events:
-        with st.expander("Experiment · Compare predictions with marked activities"):
-            st.caption("Activity markers are protocol labels. Recovery stays separate. When H1 is available, both methods use the same eligible windows.")
+        with st.expander("Experiment · Compare predictions with marked activities", expanded=bool(selected)):
+            st.caption("Phase markers label the activities. The comparison uses the same valid windows for available methods. "
+                       "Recovery stays separate from the rest–stress and exercise metrics.")
             st.dataframe(pd.DataFrame(events, columns=["Session time (s)", "Marked phase"]), hide_index=True)
             if st.button("Evaluate marked recording", disabled=checkpoint is None):
                 duration = max(float(times[-1]) + 1 / rates[tag] for tag, (times, _) in channels.items())
                 rows = evaluate_personal(checkpoint, context, channels, rates, events, duration)
-                st.session_state.personal_report = (files[0].file_id, events_file.file_id, rows)
+                st.session_state.personal_report = (session_key, rows)
             saved = st.session_state.get("personal_report")
-            if saved and saved[:2] == (files[0].file_id, events_file.file_id):
-                rows = saved[2]
+            if saved and saved[0] == session_key:
+                rows = saved[1]
                 if not rows:
                     st.info("This session has no complete windows inside its marked phases.")
                 else:
-                    st.dataframe(pd.DataFrame(session_metrics(rows)), hide_index=True)
-                    st.download_button("Download window predictions", pd.DataFrame(rows).to_csv(index=False),
-                                       file_name="personal-window-results.csv", mime="text/csv")
+                    show_session_results(rows)
 
 
 def phase_duration(seconds):
@@ -287,51 +446,122 @@ def phase_duration(seconds):
     return f"{minutes}:{remaining:02d}"
 
 
-def live_protocol(receiver, phases, receiving):
-    if not phases:
+def save_capture(receiver, message):
+    try:
+        path = receiver.finish_capture()
+    except OSError as error:
+        st.error(f"Could not save the recording: {error}")
+        return False
+    st.session_state.saved_capture = path.name
+    st.session_state.recording_message = message
+    return True
+
+
+def save_guided_capture(receiver, plan, suggested):
+    if save_capture(receiver, "Test saved."):
+        if suggested:
+            st.session_state.suggested_protocol = "Exercise" if plan == "Mental arithmetic" else "Complete"
+        st.rerun()
+
+
+def choose_protocol(plan):
+    st.session_state.live_protocol_choice = plan
+    st.session_state.pop("recording_message", None)
+
+
+def live_protocol(receiver, plan, phases, slug, suggested):
+    if not phases and plan != "Complete":
         return
-    with st.expander("Session plan", expanded=True):
-        st.caption("Personal pilot adapted from [PhysioNet's protocol]"
-                   "(https://physionet.org/content/wearable-device-dataset/1.0.1/#methods).")
-        if receiver is None or receiver.capture is None:
-            for column, phase in zip(st.columns(len(phases)), phases):
-                column.metric(phase.title, phase_duration(phase.seconds))
-            stimulus = default_config.code_dir / "research/06_emotibit/protocol.html"
-            if stimulus.is_file():
-                st.download_button("Download interactive trial (HTML)", stimulus.read_bytes(),
-                                   file_name="emotibit-guided-session.html", mime="text/html")
-            st.caption("Start CSV capture to run the guided phases with device-clock markers.")
-            return
-
-        completed = bool(receiver.events and receiver.events[-1][1] == "END")
-        if completed:
-            st.success("Session marked complete. Stop the recording below.")
-            return
-
-        index = len(receiver.events)
-        if index:
-            phase = phases[index - 1]
-            elapsed = max(0, int((receiver.latest_ms - receiver.events[-1][0]) / 1000))
-            remaining = max(0, phase.seconds - elapsed)
-            instruction, timer = st.columns([3, 2])
-            instruction.subheader(phase.title)
-            instruction.write(phase.instructions)
-            timer.metric("Time remaining", phase_duration(remaining))
-            st.progress(min(1.0, elapsed / phase.seconds))
-            if phase == SUBTRACTION and receiving and remaining:
-                st.markdown("## 1022 → −13 → ?")
-            if phase == STROOP and receiving and remaining:
-                word, colour = STROOP_CARDS[(elapsed // 2) % len(STROOP_CARDS)]
-                st.markdown(f'<div style="font-size:2em;font-weight:bold;color:{colour}">{word}</div>',
-                            unsafe_allow_html=True)
-            if remaining == 0:
-                st.caption("Time is up. Continue when ready.")
-
-        next_phase = phases[index] if index < len(phases) else None
-        label = f"Start {next_phase.title.lower()}" if next_phase else "Finish session"
-        if st.button(label, disabled=not receiver.ready_to_record or receiver.capture_stopped):
-            if mark_phase(receiver, next_phase.label if next_phase else "END"):
+    st.header("Guided test")
+    if receiver is None or receiver.capture is None:
+        if message := st.session_state.get("recording_message"):
+            st.success(message)
+        if plan == "Complete":
+            st.write("Both tests are saved. You can take off the sensor.")
+            st.button("Review saved tests", type="primary", on_click=open_saved_tests)
+            st.button("Try the 5-minute demo", on_click=choose_protocol, args=(QUICK_TEST,))
+            if st.button("Start a new pair of tests"):
+                st.session_state.suggested_protocol = "Mental arithmetic"
+                st.session_state.pop("recording_message", None)
                 st.rerun()
+            return
+        ready = receiver is not None and receiver.ready_to_record
+        st.write("Put on the wrist sensor. Sit down and rest your arm on a table.")
+        if not ready:
+            st.info("Waiting for the sensor. Check that it is switched on.")
+        if plan == QUICK_TEST and message == "Test saved.":
+            st.button("Review saved tests", on_click=open_saved_tests)
+        name = {"Mental arithmetic": "counting test", "Stroop": "colour test",
+                "Exercise": "movement test", QUICK_TEST: "quick demo"}[plan]
+        duration = sum(phase.seconds for phase in phases) // 60
+        if st.button(f"Start {name} ({duration} min)", type="primary", disabled=not ready):
+            try:
+                receiver.start_capture(default_config.data_dir / "personal/raw",
+                                       protocol=slug, first_phase=phases[0].label)
+            except (OSError, ValueError) as error:
+                st.error(f"Could not start the test: {error}")
+            else:
+                st.session_state.pop("recording_message", None)
+                st.rerun()
+        if plan == QUICK_TEST:
+            st.caption("One session: sit, count backwards, walk or pedal, then sit again.")
+            st.button("Back to the two tests", on_click=choose_protocol, args=(GUIDED_PAIR,))
+        elif suggested and plan == "Mental arithmetic":
+            st.button("Try the 5-minute demo", on_click=choose_protocol, args=(QUICK_TEST,))
+        return
+
+    if receiver.capture_error:
+        st.error(receiver.capture_error)
+        return
+    if not receiver.events:
+        st.info("Starting. Stay seated while the sensor sends the first samples.")
+        return
+    current = receiver.events[-1]
+    if current[1] == "END":
+        if st.button("Save test", type="primary"):
+            save_guided_capture(receiver, plan, suggested)
+        return
+
+    index = len(receiver.events)
+    phase = phases[index - 1]
+    elapsed = max(0, int((receiver.capture.last_ms - current[0]) / 1000))
+    remaining = max(0, phase.seconds - elapsed)
+    title, timer = st.columns([3, 1])
+    title.subheader(phase.title)
+    timer.metric("Time left", phase_duration(remaining))
+    st.progress(min(1.0, elapsed / phase.seconds))
+    ready = receiver.ready_to_record and not receiver.capture_stopped
+    if not ready:
+        st.warning("Sensor connection interrupted. Keep the app open while it reconnects.")
+    if remaining:
+        st.info(phase.instructions)
+        if phase.title == SUBTRACTION.title:
+            st.markdown("## 1022 → 1009 → 996 → …")
+        if phase == STROOP:
+            word, colour = STROOP_CARDS[(elapsed // 2) % len(STROOP_CARDS)]
+            st.markdown(f'<div style="font-size:2rem;font-weight:bold;color:{colour}">{word}</div>',
+                        unsafe_allow_html=True)
+        return
+
+    next_phase = phases[index] if index < len(phases) else None
+    st.subheader("How stressed did you feel?")
+    if next_phase:
+        st.write(f"Tap a number, then follow the next instruction. Next up is {next_phase.title.lower()}.")
+    else:
+        st.write("Tap a number to finish and save this test.")
+    st.caption("1 = very low stress · 5 = very high stress")
+    for button, rating in zip(st.columns(5), range(1, 6)):
+        if button.button(str(rating), key=f"guided_rating_{index}_{rating}",
+                         type="primary", use_container_width=True, disabled=not ready):
+            try:
+                receiver.advance_guided_phase(current, next_phase.label if next_phase else "END", rating)
+            except (OSError, ValueError) as error:
+                st.error(str(error))
+            else:
+                if next_phase:
+                    st.rerun()
+                else:
+                    save_guided_capture(receiver, plan, suggested)
 
 
 def mark_phase(receiver, label):
@@ -343,27 +573,37 @@ def mark_phase(receiver, label):
     return True
 
 
-def live_mode(rates):
-    st.header("Live EmotiBit")
+def live_mode(rail, rates):
     receiver = st.session_state.get("receiver")
-    transport = st.selectbox("Connection", (AUTO, DIRECT, USB, WIFI), key="live_transport",
-                             disabled=receiver is not None)
-    plan = st.selectbox("Recording protocol", (*PROTOCOLS, "Manual markers"), key="live_protocol_choice",
-                        disabled=receiver is not None and receiver.capture is not None)
-    slug, phases = PROTOCOLS.get(plan, (None, ()))
-    device_id = device_ip = ""
-    if transport in (AUTO, DIRECT):
-        with st.expander("Connection settings"):
+    plans = (GUIDED_PAIR, *PROTOCOLS, "Manual markers")
+    default_plan = QUICK_TEST if st.query_params.get("test") == "quick" else GUIDED_PAIR
+    st.session_state.setdefault("live_protocol_choice", default_plan)
+    with st.expander("Connection and recording options"):
+        plan = st.selectbox("Recording protocol", plans, key="live_protocol_choice",
+                            disabled=receiver is not None and receiver.capture is not None)
+        transport = st.selectbox("Connection", (AUTO, DIRECT, USB, WIFI), key="live_transport",
+                                 disabled=receiver is not None)
+        device_id = device_ip = ""
+        if transport in (AUTO, DIRECT):
             device_id = st.text_input("EmotiBit ID (optional)", os.getenv("WEARABLE_EMOTIBIT_ID", ""),
                                       disabled=receiver is not None)
             device_ip = st.text_input("EmotiBit IPv4 address (optional)", os.getenv("WEARABLE_EMOTIBIT_IP", ""),
                                       disabled=receiver is not None)
-    if transport == WIFI:
-        st.caption("In Oscilloscope, select the EmotiBit and enable Output List → UDP.")
-    if transport == USB:
-        st.caption("USB requires labelled physiological packets from the firmware.")
-    start, stop = st.columns(2)
-    requested = start.button("Start receiver", disabled=receiver is not None)
+        if transport == WIFI:
+            st.caption("In Oscilloscope, select the EmotiBit and enable Output List → UDP.")
+        if transport == USB:
+            st.caption("USB requires labelled physiological packets from the firmware.")
+        stimulus = default_config.code_dir / "research/06_emotibit/protocol.html"
+        if stimulus.is_file():
+            st.download_button("Download interactive trial (HTML)", stimulus.read_bytes(),
+                               file_name="emotibit-guided-session.html")
+        start, stop = st.columns(2)
+        requested = start.button("Start receiver", disabled=receiver is not None)
+        stop_requested = stop.button("Stop receiver", disabled=receiver is None or receiver.capture is not None)
+    suggested = plan == GUIDED_PAIR
+    if suggested:
+        plan = st.session_state.get("suggested_protocol", "Mental arithmetic")
+    slug, phases = PROTOCOLS.get(plan, (None, ()))
     auto_start = st.session_state.get("live_auto_start", True)
     if receiver is None and (requested or auto_start):
         st.session_state.live_auto_start = False
@@ -375,14 +615,14 @@ def live_mode(rates):
         else:
             st.session_state.receiver = receiver
             st.rerun()
-    if stop.button("Stop receiver", disabled=receiver is None or receiver.capture is not None):
+    if stop_requested:
         receiver.close()
         st.session_state.pop("receiver")
         st.rerun()
     if receiver is None:
         st.caption("USB serial port detected." if usb_ports() else "USB serial port not detected.")
-        show_assessment({}, {}, 0, "EDA", personal=True, waiting="Start the receiver to connect your EmotiBit.")
-        live_protocol(None, phases, False)
+        show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Start the receiver to connect your EmotiBit.")
+        live_protocol(None, plan, phases, slug, suggested)
         return
 
     @st.fragment(run_every=1.0)
@@ -395,14 +635,11 @@ def live_mode(rates):
             st.rerun()
         channels = receiver.poll(rates)
         receiving = receiver.status == "Receiving EmotiBit packets"
-        if receiver.source:
-            detail = " · some channels missing" if receiving and not receiver.ready_to_record else ""
-            st.info(f"{receiver.status} · {receiver.source}{detail}")
-        elif DIRECT in receiver.inputs:
-            st.info(receiver.inputs[DIRECT].status)
-        else:
-            st.info(receiver.status)
+        live_protocol(receiver, plan, phases, slug, suggested)
         with st.expander("Connection and channel status"):
+            st.caption(f"{receiver.status} · {receiver.source}" if receiver.source else receiver.status)
+            if DIRECT in receiver.inputs:
+                st.caption(receiver.inputs[DIRECT].status)
             usb = receiver.inputs.get(USB)
             detected = bool(usb_ports())
             st.caption("USB serial port detected." if detected else "USB serial port not detected.")
@@ -418,16 +655,27 @@ def live_mode(rates):
         phase = receiver.events[-1][1] if receiver.events else None
         if channels and receiving:
             end = (receiver.view_latest - receiver.view_origin) / 1000 + 1e-7
-            result, _, _ = show_assessment(channels, rates, end, "EDA", personal=True, activity=phase)
+            result, _, _ = show_assessment(rail, channels, rates, end, "EDA", personal=True, activity=phase)
             if receiver.capture is not None:
                 try:
                     receiver.record_assessment(result)
                 except OSError as error:
                     st.error(f"Could not write the prediction log: {error}")
         else:
-            show_assessment({}, {}, 0, "EDA", personal=True, waiting="Waiting for fresh device signals.", activity=phase)
+            show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Waiting for fresh device signals.", activity=phase)
 
-        live_protocol(receiver, phases, receiving)
+        if receiver.capture is not None:
+            show_live_exercise(receiver.capture)
+        if phases:
+            if receiver.capture is not None:
+                with st.expander("Recording controls"):
+                    st.caption(f"{receiver.capture.packet_count:,} packets saved")
+                    if st.button("Stop test early") and save_capture(receiver, "Partial recording saved."):
+                        st.rerun()
+            return
+        if plan == "Complete":
+            return
+
         st.subheader("Experiment · Record a session")
         st.caption("The CSV is written while this page is open. Start when EDA, PPG and all three accelerometer axes are arriving.")
         if receiver.capture is None:
@@ -443,11 +691,10 @@ def live_mode(rates):
             st.caption(f"{capture.path.name} · {capture.packet_count:,} packets · {capture.bytes_written / 1000:,.1f} kB written")
             if receiver.capture_error:
                 st.warning(receiver.capture_error)
-            if not phases:
-                phase = st.selectbox("Session event", PHASES)
-                if st.button("Mark event", disabled=not receiver.ready_to_record or receiver.capture_stopped):
-                    if mark_phase(receiver, phase):
-                        st.caption(f"Marked {phase}.")
+            phase = st.selectbox("Session event", PHASES)
+            if st.button("Mark event", disabled=not receiver.ready_to_record or receiver.capture_stopped):
+                if mark_phase(receiver, phase):
+                    st.caption(f"Marked {phase}.")
             rating = st.selectbox("Self-reported stress", (None, 1, 2, 3, 4, 5),
                                   format_func=lambda x: "Choose a rating" if x is None else str(x))
             st.caption("1 = very low, 5 = very high. Stored separately from model predictions.")
@@ -458,14 +705,8 @@ def live_mode(rates):
                     st.error(f"Could not save rating: {error}")
                 else:
                     st.success("Rating saved.")
-            if st.button("Stop CSV capture"):
-                try:
-                    path = receiver.finish_capture()
-                except OSError as exc:
-                    st.error(f"Could not finish the capture: {exc}")
-                else:
-                    st.session_state.saved_capture = path.name
-                    st.rerun()
+            if st.button("Stop CSV capture") and save_capture(receiver, "Recording saved."):
+                st.rerun()
         if receiver.capture is None and "saved_capture" in st.session_state:
             st.success(f"Saved under data/personal/raw: {st.session_state.saved_capture}")
 
@@ -482,7 +723,7 @@ if receiver is not None and mode != "EmotiBit Live":
     st.session_state.live_auto_start = True
 
 if mode == "PhysioNet":
-    public_mode()
+    public_mode(rail)
 else:
     st.sidebar.caption("Keep personal data on this Mac. Use a local dashboard session.")
     with st.sidebar.expander("Device sample rates"):
@@ -492,6 +733,6 @@ else:
         acc_rate = st.number_input("Accelerometer (Hz)", min_value=10.0, max_value=200.0, value=25.0, disabled=rates_locked)
     rates = {tag: eda_rate if tag == "EA" else ppg_rate if tag.startswith("P") else acc_rate for tag in STOCK_RATES}
     if mode == "EmotiBit CSV":
-        csv_mode(rates)
+        csv_mode(rail, rates)
     else:
-        live_mode(rates)
+        live_mode(rail, rates)
