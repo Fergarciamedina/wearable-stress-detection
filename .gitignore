@@ -65,6 +65,9 @@ emotibit_data/
 # Private academic materials
 documentation/
 learning/
+!/learning/
+/learning/*
+!/learning/wearable_stress_learning.html
 notes/
 archive/
 reports/

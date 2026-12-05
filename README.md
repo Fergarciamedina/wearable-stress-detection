@@ -33,6 +33,8 @@ Start with the [EmotiBit guide](research/06_emotibit/EMOTIBIT_GUIDE.md) for the 
 
 [Public results](research/05_comparison/results/PUBLIC_RESULTS.md) · [Sense–Think–Act](research/05_comparison/architecture/ARCHITECTURE.md) · [Dataset citation](research/data/DATASET_CITATION.md)
 
+Open the [interactive learning lesson](learning/wearable_stress_learning.html) to explore the signals, E0–E3 decisions and measured results in one offline HTML file.
+
 ### E0–E3 and PCA
 
 Four experiments test two hypotheses. **H1** checks movement with the accelerometer (ACC). **H2** uses seven nearest neighbors (k-NN) to check whether the signal resembles exercise.
