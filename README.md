@@ -56,8 +56,14 @@ E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 t
 
 **10 EDA + 10 PPG features → PCA → PC1 (36.27%) + PC2 (20.83%)**. The two axes explain **57.10%** of variance in the plotted sample. The [PCA plot](research/05_comparison/architecture/visualizations/pca_vector_space.png) shows how rest, stress-task and exercise windows overlap. Random Forest predicts stress, and k-NN searches all 20 standardized features. [PCA methods](research/05_comparison/architecture/visualizations/PCA_EXPLORATION.md)
 
+## Software and protocol sources
+
+- The dashboard uses Streamlit. Filtering and resampling use SciPy. [Streamlit API](https://docs.streamlit.io/) · [SciPy signal processing](https://docs.scipy.org/doc/scipy/reference/signal.html)
+- The project calls scikit-learn for Random Forest and nearest-neighbor search and defines the 1D-CNN using PyTorch layers. [RandomForestClassifier](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html) · [NearestNeighbors](https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.NearestNeighbors.html) · [PyTorch Conv1d](https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv1d.html)
+- The Python receiver follows the Wi-Fi packet exchange in EmotiBit's public firmware. [EmotiBitWiFi.cpp](https://github.com/EmotiBit/EmotiBit_FeatherWing/blob/master/EmotiBitWiFi.cpp)
+
 ## AI Disclosure
 
-I used OpenAI Codex (GPT-6) to help build the Streamlit dashboard. I asked it to create an interface that shows the wearable signals, stress predictions, and feedback together. Spanish is my first language. I also used Codex to translate selected phrases I wrote in Spanish and to rephrase sentences in English while preserving my intended meaning.
+I used OpenAI Codex (GPT-6.2 Sol, high reasoning effort) to help build the Streamlit dashboard. I asked it to create an interface that shows the wearable signals, stress predictions, and feedback together. Spanish is my first language. I also used Codex to translate selected phrases I wrote in Spanish and to rephrase sentences in English while preserving my intended meaning.
 
 I formulated the research questions, proposed the approach, designed the evaluation, selected the experiments, and interpreted the results. I checked the dashboard with my own EmotiBit recordings.
