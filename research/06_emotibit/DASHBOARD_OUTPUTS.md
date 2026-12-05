@@ -15,8 +15,8 @@ PhysioNet replay defaults to EDA + PPG. The four methods are E0 (the base Random
 
 ## Show the research figures
 
-- **PhysioNet → False alarms and E0–E3** shows held-out exercise false alarm rates and each method's sensor set in both systems. Compare the rates with stress-class F1 to see the trade-off.
-- **PhysioNet → Model × sensor** plots participant-mean Macro-F1 for each classifier and input combination. **PCA** plots PC1 and PC2 for sampled public windows labeled REST, STRESS and EXERCISE. H2 searches the original standardized feature space.
+- **PhysioNet** opens with E0–E3, the algorithms and sensors for each variant, and the held-out exercise false alarm rates. Stress-class F1 shows the cost of suppressing alerts. The PCA plot beside the false alarm chart shows the overlap among REST, STRESS and EXERCISE and the variance explained by PC1 and PC2. H2 uses the original standardized features.
+- **Detailed public benchmarks** shows the context experiment metrics and plots participant-mean Macro-F1 for each classifier and input combination.
 - **EmotiBit CSV** shows alerts and denominators for a saved exercise phase. During an active exercise recording, **Live research · exercise alerts** updates from the prediction log once a complete marked exercise window becomes available.
 
 ## Evaluate a personal session

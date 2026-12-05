@@ -31,6 +31,19 @@ Start with the [EmotiBit guide](research/06_emotibit/EMOTIBIT_GUIDE.md) for the 
 | [research](research/RESEARCH_CATALOG.md) | Five method studies, benchmark scripts, YAML settings and results |
 | [tests](tests/) | Unit and regression tests. Run with **make test PYTHON=python**. |
 
-[Public results](research/05_comparison/results/PUBLIC_RESULTS.md) · [E0–E3 and sensor inputs](research/05_comparison/BENCHMARK.md#stress-alert-policies) · [Sense–Think–Act](research/05_comparison/architecture/ARCHITECTURE.md) · [Dataset citation](research/data/DATASET_CITATION.md)
+[Public results](research/05_comparison/results/PUBLIC_RESULTS.md) · [Sense–Think–Act](research/05_comparison/architecture/ARCHITECTURE.md) · [Dataset citation](research/data/DATASET_CITATION.md)
 
-The public benchmark compares a majority baseline, Random Forest and 1D CNN with different sensor inputs. Random Forest with EDA and PPG achieved the highest mean participant Macro-F1 (0.653). A separate test measured how much movement and similarity checks reduced false stress alerts during exercise and how often they missed stress-task windows.
+### E0–E3 and PCA
+
+Four experiments test two hypotheses. **H1** checks movement with the accelerometer (ACC). **H2** uses seven nearest neighbors (k-NN) to check whether the signal resembles exercise.
+
+| Experiment | Method | PhysioNet sensors | EmotiBit sensors | Public exercise false alarms |
+| --- | --- | --- | --- | ---: |
+| E0 · Baseline | Random Forest | EDA + PPG | EDA | 61.58% |
+| E1 · H1 | Random Forest + ACC | EDA + PPG + ACC | EDA + ACC | 15.58% |
+| E2 · H2 | Random Forest + k-NN | EDA + PPG | EDA | 2.79% |
+| E3 · H1 + H2 | Random Forest + ACC + k-NN | EDA + PPG + ACC | EDA + ACC | 0.98% |
+
+E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 to 0.1785. E1 retained a stress-class F1 of 0.4627. [Benchmark methods](research/05_comparison/BENCHMARK.md#stress-alert-policies)
+
+**10 EDA + 10 PPG features → PCA → PC1 (36.27%) + PC2 (20.83%)**. The two axes explain **57.10%** of variance in the plotted sample. The [PCA plot](research/05_comparison/architecture/visualizations/pca_vector_space.png) shows how rest, stress-task and exercise windows overlap. Random Forest predicts stress, and k-NN searches all 20 standardized features. [PCA methods](research/05_comparison/architecture/visualizations/PCA_EXPLORATION.md)

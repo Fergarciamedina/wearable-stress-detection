@@ -21,7 +21,9 @@ from src.act.assessment import (
 from src.act.collection_protocols import PROTOCOLS, QUICK_TEST, STROOP, STROOP_CARDS, SUBTRACTION
 from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, read_events
 from src.act.local_feedback import compare_feedback
-from src.act.research_view import exercise_alarms, show_alarm_chart, show_live_exercise, show_public_analysis
+from src.act.research_view import (
+    EXPERIMENT_METHODS, exercise_alarms, show_alarm_chart, show_live_exercise, show_public_analysis,
+)
 from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
 from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, window_at
 from src.config import default_config
@@ -143,7 +145,7 @@ def models_for(sensor):
         return None, None
 
 
-def model_comparison(result, checkpoint, context, sensor_set, personal):
+def model_comparison(result, checkpoint, context, sensor_set, personal, waiting=None):
     base_signals = {"EDA": "EDA", "PPG": "PPG", "EDA+PPG": "EDA + PPG"}
     base = base_signals[sensor_set]
     reference = base if personal else base_signals[context["sensor_set"]] if context else base
@@ -162,24 +164,25 @@ def model_comparison(result, checkpoint, context, sensor_set, personal):
         False: "Wrist movement stayed below the threshold.",
     }.get(result.movement, "A usable base-model and accelerometer window are required." if context
           else "Movement reference file is missing.")
-    h2_detail = (f"{result.exercise_neighbors:.0%} of the nearest public windows were from exercise sessions."
+    h2_detail = (f"{result.exercise_neighbors:.0%} of the 7 nearest public windows were from exercise sessions."
                  if result.exercise_neighbors is not None else reference_missing)
-    fusion_detail = "Combines the movement and similarity decisions."
+    fusion_detail = "Applies the ACC movement check and the k-NN similarity check."
     if result.h2 is None:
         fusion_detail = reference_missing
     elif result.h1 is None:
         fusion_detail = "Waiting for a usable accelerometer window."
 
     rows = (
-        ("E0 · Random Forest", base, result.binary, base_detail),
-        ("E1 · Movement (H1)", f"{base} + ACC", result.h1, h1_detail),
-        ("E2 · Similarity (H2)", reference, result.h2, h2_detail),
-        ("E3 · Fusion (H1 + H2)", f"{reference} + ACC", result.fusion, fusion_detail),
+        ("E0", base, result.binary, base_detail),
+        ("E1", f"{base} + ACC", result.h1, h1_detail),
+        ("E2", reference, result.h2, h2_detail),
+        ("E3", f"{reference} + ACC", result.fusion, fusion_detail),
     )
     return pd.DataFrame([
-        {"Method": method, "Sensor inputs": signals,
-         "Result": {0: "Non-stress", 1: "Stress"}.get(value, "Unavailable"), "What it means": detail}
-        for method, signals, value, detail in rows
+        {"Experiment": experiment, "Method": EXPERIMENT_METHODS[experiment], "Sensor inputs": signals,
+         "Result": {0: "Non-stress", 1: "Stress"}.get(value, "Waiting" if waiting else "Unavailable"),
+         "What it means": waiting or detail}
+        for experiment, signals, value, detail in rows
     ])
 
 
@@ -217,15 +220,17 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
             if personal:
                 st.caption("Uses the E1 movement decision. E2 and E3 are shown for evaluation.")
 
-    if waiting is None:
-        with st.expander("Model comparison and signal quality", expanded=True):
+    with st.expander("E0–E3 · Model comparison and signal quality", expanded=waiting is None):
+        if waiting is None:
             st.caption(f"30-second window ending at {end:.1f} s")
-            st.caption("EDA measures skin conductance, PPG measures optical pulse and ACC measures movement.")
-            if personal:
-                st.caption("E2 compares EDA against a public EDA-only reference. The EmotiBit pulse is displayed in Sense. Personal transfer is exploratory.")
-            st.dataframe(model_comparison(result, checkpoint, context, sensor_set, personal), hide_index=True)
-            if not personal:
-                st.caption("Replay shows deployment predictions. The held-out benchmark below provides independent evaluation.")
+        st.caption("H1 uses ACC to check movement. H2 uses k-NN to compare the signal with seven public examples.")
+        st.dataframe(model_comparison(result, checkpoint, context, sensor_set, personal, waiting), hide_index=True)
+        if personal:
+            st.caption("E2 compares EDA against a public EDA-only reference. EmotiBit optical pulse is shown in Sense.")
+        else:
+            st.caption("These are replay predictions. The held-out benchmark above provides independent evaluation.")
+
+    if waiting is None:
         with st.expander("Signal traces"):
             plot_signals(channels, rates, end, WINDOW_SECONDS)
         with st.expander("ACT research · Compare feedback"):

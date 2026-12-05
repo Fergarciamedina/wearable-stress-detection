@@ -9,7 +9,13 @@ import streamlit as st
 from src.act.assessment import WINDOW_METHODS
 
 
-EXPERIMENTS = ("E0", "E1", "E2", "E3")
+EXPERIMENT_METHODS = {
+    "E0": "Random Forest",
+    "E1": "Random Forest + ACC",
+    "E2": "Random Forest + k-NN",
+    "E3": "Random Forest + ACC + k-NN",
+}
+EXPERIMENTS = tuple(EXPERIMENT_METHODS)
 EXPERIMENT_COLORS = ("#526779", "#136f63", "#a35b27", "#68489b")
 LIVE_LABELS = {"base_label": "E0", "h1_label": "E1", "h2_label": "E2", "fusion_label": "E3"}
 
@@ -31,11 +37,12 @@ def exercise_alarms(windows, labels):
 
 def show_alarm_chart(data, *, public=False):
     heading = "Exercise false alarm rate" if public else "Stress alerts during marked exercise"
+    data = data.assign(Method=data["Experiment"].map(EXPERIMENT_METHODS))
     x = alt.X("Experiment:N", title="Experiment", sort=list(EXPERIMENTS),
               axis=alt.Axis(labelAngle=0))
     y = alt.Y("Rate:Q", title="Exercise windows flagged as stress (%)",
               scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format=".0%"))
-    tooltip = [alt.Tooltip("Experiment:N"), alt.Tooltip("Rate:Q", title="Alert rate", format=".2%")]
+    tooltip = ["Experiment:N", "Method:N", alt.Tooltip("Rate:Q", title="Alert rate", format=".2%")]
     if "Window count" in data:
         tooltip.append(alt.Tooltip("Window count:N", title="Alerts / valid windows"))
     base = alt.Chart(data).encode(x=x, y=y)
@@ -52,38 +59,62 @@ def show_alarm_chart(data, *, public=False):
 
 def show_public_analysis(root):
     results = root / "results"
-    st.subheader("COEN 6322 · Research analysis")
-    st.write("Can wrist signals detect possible stress while limiting alerts during exercise?")
-    st.caption("H1 tests an accelerometer-based movement check. H2 tests similarity to public "
-               "physiological windows using seven nearest neighbors. E0–E3 compare these two checks.")
+    st.subheader("E0–E3 · Stress alerts during exercise")
+    st.write("Four experiments test two hypotheses. **H1** uses the accelerometer to check for movement. "
+             "**H2** uses seven nearest neighbors (k-NN) to check how closely a window resembles exercise.")
+    comparison = pd.read_csv(results / "movement_context.csv").rename(columns={
+        "experiment": "Experiment", "exercise_far_mean": "Rate", "f1_stress_mean": "Stress F1",
+    }).set_index("Experiment").loc[list(EXPERIMENTS)].reset_index()
+    variants = {"E0": "Baseline", "E1": "H1", "E2": "H2", "E3": "H1 + H2"}
+    overview = [
+        "| Experiment | Method | PhysioNet sensors | EmotiBit sensors | Exercise false alarms | Stress F1 |",
+        "| --- | --- | --- | --- | ---: | ---: |",
+    ]
+    for experiment, rate, stress_f1 in comparison[["Experiment", "Rate", "Stress F1"]].itertuples(index=False):
+        motion = " + ACC" if experiment in {"E1", "E3"} else ""
+        overview.append(f"| **{experiment}** · {variants[experiment]} | {EXPERIMENT_METHODS[experiment]} | "
+                        f"EDA + PPG{motion} | EDA{motion} | **{rate:.2%}** | {stress_f1:.4f} |")
+    st.markdown("\n".join(overview))
+    st.caption("EDA measures skin conductance, PPG measures optical pulse and ACC measures acceleration. "
+               "Both metrics come from PhysioNet. EmotiBit uses the sensors shown in its own column.")
 
-    alarms, factorial, pca = st.tabs(["False alarms and E0–E3", "Model × sensor", "PCA"])
-
+    alarms, pca = st.columns([1, 1.15], gap="large")
     with alarms:
-        comparison = pd.read_csv(results / "movement_context.csv").rename(columns={
-            "experiment": "Experiment", "exercise_far_mean": "Rate", "macro_f1_mean": "Macro-F1",
-            "macro_f1_std": "Macro-F1 SD", "f1_stress_mean": "Stress F1",
-        })
+        st.markdown("#### Fewer false alarms can mean more missed stress")
         show_alarm_chart(comparison, public=True)
-        st.caption(f"PhysioNet. Mean across {int(comparison['n_folds'].iloc[0])} held-out folds in the EDA + PPG context experiment. "
-                   "The denominator is windows from the exercise-session files.")
-
-        sensors = pd.DataFrame([
-            ("E0", "Random Forest", "EDA + PPG", "EDA"),
-            ("E1", "RF + H1 movement check", "EDA + PPG + ACC", "EDA + ACC"),
-            ("E2", "RF + H2 similarity check (k-NN)", "EDA + PPG", "EDA"),
-            ("E3", "RF + H1 + H2", "EDA + PPG + ACC", "EDA + ACC"),
-        ], columns=["Experiment", "Method", "PhysioNet sensors", "EmotiBit sensors"])
-        overview = sensors.merge(comparison[["Experiment", "Macro-F1", "Macro-F1 SD", "Stress F1"]],
-                                 on="Experiment", validate="one_to_one")
-        st.dataframe(overview.round(3), hide_index=True)
-        st.caption("EDA = skin conductance. PPG = optical pulse. ACC = accelerometer. "
-                   "The metrics in this table are from the public benchmark.")
+        st.caption("False alarm rates average participants with usable exercise windows. "
+                   f"Stress F1 uses all {int(comparison['n_folds'].iloc[0])} held-out participants.")
         stress_f1 = comparison.set_index("Experiment")["Stress F1"]
-        st.write(f"E3 lowered the exercise alert rate. Its stress-class F1 was **{stress_f1['E3']:.3f}**, "
-                 f"compared with **{stress_f1['E1']:.3f}** for E1.")
+        st.write(f"E3 had the fewest exercise alerts. Its stress-class F1 fell to **{stress_f1['E3']:.4f}** "
+                 f"from **{stress_f1['E0']:.4f}** for E0. E1 kept stress F1 closer to the baseline "
+                 f"at **{stress_f1['E1']:.4f}**.")
 
-    with factorial:
+    with pca:
+        st.markdown("#### PCA · From 20 standardized features to two axes")
+        st.write("**10 EDA + 10 PPG features → PCA → PC1 + PC2**")
+        figures = root / "architecture" / "visualizations"
+        summary = json.loads((figures / "pca_summary.json").read_text())
+        st.markdown(f"**PC1** {summary['pc1_variance_pct']:.2f}% · "
+                    f"**PC2** {summary['pc2_variance_pct']:.2f}% · "
+                    f"**Total** {summary['cumulative_variance_pct']:.2f}% explained variance")
+        st.image(str(figures / "pca_vector_space.png"))
+        neighbors = summary["k_neighbors"]
+        exercise = round(neighbors * summary["query_exercise_fraction"])
+        st.caption(f"Each point represents a 30-second window. The plot shows {summary['sampled_windows']:,} sampled "
+                   "windows labelled REST, STRESS or EXERCISE. The star marks an exercise example. "
+                   f"{exercise} of its {neighbors} nearest neighbors were exercise windows.")
+        st.write("PCA shows where the groups overlap. Random Forest predicts stress. "
+                 "H2 finds neighbors using all 20 standardized features.")
+
+    with st.expander("Detailed public benchmarks"):
+        st.markdown("#### E0–E3 · Context comparison")
+        st.dataframe(comparison[[
+            "Experiment", "macro_f1_mean", "macro_f1_std", "balanced_acc_mean",
+        ]].rename(columns={
+            "macro_f1_mean": "Macro-F1", "macro_f1_std": "Macro-F1 SD",
+            "balanced_acc_mean": "Balanced accuracy",
+        }).round(3), hide_index=True)
+        st.markdown("#### Model × sensor")
         data = pd.read_csv(results / "physionet_factorial.csv")
         grouped = data.groupby(["model", "sensor_config"], as_index=False)[
             ["macro_f1_subject_mean", "balanced_acc", "exercise_far"]
@@ -100,21 +131,6 @@ def show_public_analysis(root):
         st.caption("PhysioNet. Means across three seeds with participant-wise held-out validation. "
                    "This model × sensor benchmark is separate from the E0–E3 context benchmark.")
         st.dataframe(grouped.round(3), hide_index=True)
-
-    with pca:
-        figures = root / "architecture" / "visualizations"
-        summary = json.loads((figures / "pca_summary.json").read_text())
-        st.image(str(figures / "pca_vector_space.png"))
-        st.caption(f"Each point is a 30-second window. The plot uses {summary['sampled_windows']:,} "
-                   f"sampled windows from {summary['total_windows_extracted']:,} public windows. "
-                   f"The axes are PC1 and PC2 scores and together explain "
-                   f"{summary['cumulative_variance_pct']:.2f}% of the variation in the sample.")
-        st.write("Colours show the protocol labels REST, STRESS and EXERCISE. "
-                 "PCA visualizes their overlap. H2 retrieves neighbors in the standardized "
-                 "feature space used by its model.")
-        st.caption(f"The star marks an illustrative exercise query. "
-                   f"{round(summary['k_neighbors'] * summary['query_exercise_fraction'])} "
-                   f"of its {summary['k_neighbors']} retrieved neighbors are exercise windows.")
 
 
 def show_live_exercise(capture):
