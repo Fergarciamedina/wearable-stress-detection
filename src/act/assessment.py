@@ -6,7 +6,7 @@ import numpy as np
 from scipy.signal import butter, find_peaks, sosfiltfilt, welch
 
 from src.act.signals import (
-    converted_signal, model_features, model_score, uniform_signal, window_at,
+    PPG_TAGS, converted_signal, model_features, model_score, uniform_signal, window_at,
 )
 from src.evaluation.metrics import compute_binary_metrics, compute_exercise_far
 
@@ -101,7 +101,7 @@ def sense_summary(channels, rates, end):
          if len(values) and np.all(np.isfinite(values)) and np.median(values) > 0.01),
         None,
     )
-    for tag in ("PG", "PI", "PR"):
+    for tag in PPG_TAGS:
         rate = rates.get(tag, 0)
         if rate <= 8:
             continue

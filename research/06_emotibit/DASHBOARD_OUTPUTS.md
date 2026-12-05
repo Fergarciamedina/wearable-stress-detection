@@ -4,7 +4,7 @@ Open the dashboard and select PhysioNet, EmotiBit CSV or EmotiBit Live. The thre
 
 | Card | What it shows |
 | --- | --- |
-| Sense | Skin conductance, a pulse estimate when the optical signal is usable, and accelerometer context. Open Signal traces for the original channels. |
+| Sense | EDA (skin conductance), PPG (optical pulse) and ACC (movement). PPG can have samples even when the window cannot support a reliable bpm estimate. The expanded signal traces show the recorded waveforms. |
 | Think | A 30-second binary Random Forest score and a contextual result. The result distinguishes no stress signal, possible mental stress, possible physical exertion and insufficient evidence. |
 | Act | Guidance from the contextual result. Movement can hold a stress alert. A weak or incomplete signal produces guidance to wait or check contact. |
 | Experiment | Live phase markers, a separate 1–5 self-rating and window predictions. Replay a marked session to compare predicted labels with activities. |

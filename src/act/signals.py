@@ -10,6 +10,7 @@ from src.features.feature_extractor import FeatureExtractor
 
 
 WINDOW_SECONDS = 30
+PPG_TAGS = ("PG", "PI", "PR")
 DEMO_RATES = {"EA": 4, "PG": 64}
 
 

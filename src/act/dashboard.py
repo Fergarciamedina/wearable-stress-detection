@@ -25,7 +25,7 @@ from src.act.research_view import (
     EXPERIMENT_METHODS, exercise_alarms, show_alarm_chart, show_live_exercise, show_public_analysis,
 )
 from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
-from src.act.signals import WINDOW_SECONDS, load_checkpoint, physionet_channels, window_at
+from src.act.signals import PPG_TAGS, WINDOW_SECONDS, load_checkpoint, physionet_channels, window_at
 from src.config import default_config
 from src.preprocessing.signal_loader import SignalLoader
 
@@ -91,11 +91,12 @@ def show_device_orientation(channels, rates, end):
 
 
 def plot_signals(channels, rates, end, duration):
-    ppg = next((tag for tag in ("PG", "PI", "PR") if tag in channels), None)
+    ppg = next((tag for tag, _, values in window_at(channels, end, PPG_TAGS, duration) if len(values)), None)
+    ppg_title = "PPG · Blood volume pulse" if mode == "PhysioNet" else "PPG · Optical pulse"
     panes = st.columns(3)
     groups = (
         ("EDA · skin conductance", ("EA",), "Skin conductance (µS)"),
-        ("PPG · optical pulse" + (f" ({ppg})" if ppg else ""), (ppg,) if ppg else (),
+        (ppg_title + (f" ({ppg})" if ppg and mode != "PhysioNet" else ""), (ppg,) if ppg else (),
          "BVP amplitude (a.u.)" if mode == "PhysioNet" else "Optical pulse (sensor counts)"),
         ("ACC · accelerometer", ("AX", "AY", "AZ"), "Acceleration (g)"),
     )
@@ -119,7 +120,8 @@ def plot_signals(channels, rates, end, duration):
                     color=alt.Color("Channel:N", legend=alt.Legend(title="ACC axis") if len(tags) > 1 else None),
                     tooltip=[alt.Tooltip("Time (s):Q", format=".2f"), "Channel:N",
                              alt.Tooltip("Signal:Q", title=axis_label, format=".3f")],
-                ).properties(height=205, width="container"))
+                ).properties(height=205, width="container",
+                             autosize=alt.AutoSizeParams(type="fit-x", contains="padding")))
                 st.caption(" · ".join(f"{tag}: {len(values):,} samples" for tag, values in series.items()))
             else:
                 st.caption("No samples in this interval.")
@@ -198,10 +200,17 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
     with rail.container(), st.container(key="sta-sidebar"):
         with st.container(border=True):
             st.subheader("Sense · Measure")
-            pulse_label = f"{pulse} bpm" if pulse is not None else "—"
+            has_ppg = any(len(values) for _, _, values in window_at(channels, end, PPG_TAGS))
+            if pulse is not None:
+                pulse_label = f"{pulse} bpm"
+            elif has_ppg:
+                pulse_label = "Samples present · no reliable bpm"
+            else:
+                pulse_label = "Waiting for samples" if waiting else "No samples in this window"
             eda_label = f"{eda:.2f} µS" if eda is not None else "—"
             motion = {True: "High", False: "Low"}.get(result.movement, "—")
-            st.markdown(f"**Pulse** · {pulse_label}  \n**Skin conductance** · {eda_label}  \n**Movement** · {motion}")
+            st.markdown(f"**PPG · Optical pulse** · {pulse_label}  \n"
+                        f"**EDA · Skin conductance** · {eda_label}  \n**ACC · Movement** · {motion}")
         with st.container(border=True):
             st.subheader("Think · Estimate")
             state_display = {
@@ -226,12 +235,14 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
         st.caption("H1 uses ACC to check movement. H2 uses k-NN to compare the signal with seven public examples.")
         st.dataframe(model_comparison(result, checkpoint, context, sensor_set, personal, waiting), hide_index=True)
         if personal:
-            st.caption("E2 compares EDA against a public EDA-only reference. EmotiBit optical pulse is shown in Sense.")
+            st.caption("EmotiBit PPG provides the pulse trace and the bpm estimate. The stress methods "
+                       "use EDA, with ACC in E1 and E3. E2 searches a public EDA-only reference.")
         else:
-            st.caption("These are replay predictions. The held-out benchmark above provides independent evaluation.")
+            st.caption(f"Selected Random Forest inputs for replay: {sensor_set.replace('+', ' + ')}. "
+                       "The held-out benchmark above provides independent evaluation.")
 
     if waiting is None:
-        with st.expander("Signal traces"):
+        with st.expander("Signal traces · EDA, PPG and ACC", expanded=True):
             plot_signals(channels, rates, end, WINDOW_SECONDS)
         with st.expander("ACT research · Compare feedback"):
             st.caption("Compare the displayed rule with a local model using the state and movement labels. This is separate from the live guidance.")
