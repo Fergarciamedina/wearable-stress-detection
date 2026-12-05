@@ -65,12 +65,14 @@ def show_public_analysis(root):
     st.subheader("E0–E3 · Stress alerts during exercise")
     st.write("Four experiments test two hypotheses. **H1** uses the accelerometer to check for movement. "
              "**H2** uses seven nearest neighbors (k-NN) to check how closely a window resembles exercise.")
+    st.markdown("**Recorded by EmotiBit** · EDA (skin conductance), **PPG (optical pulse)** and ACC (movement).")
+    st.caption("EmotiBit PPG is saved in the CSV and powers the waveform and pulse estimate in Sense.")
     comparison = pd.read_csv(results / "movement_context.csv").rename(columns={
         "experiment": "Experiment", "exercise_far_mean": "Rate", "f1_stress_mean": "Stress F1",
     }).set_index("Experiment").loc[list(EXPERIMENTS)].reset_index()
     variants = {"E0": "Baseline", "E1": "H1", "E2": "H2", "E3": "H1 + H2"}
     overview = [
-        "| Experiment | Method | PhysioNet sensors | EmotiBit sensors | Exercise false alarms | Stress F1 |",
+        "| Experiment | Method | PhysioNet model inputs | EmotiBit model inputs | Public exercise false alarms | Public stress F1 |",
         "| --- | --- | --- | --- | ---: | ---: |",
     ]
     for experiment, rate, stress_f1 in comparison[["Experiment", "Rate", "Stress F1"]].itertuples(index=False):
@@ -78,8 +80,9 @@ def show_public_analysis(root):
         overview.append(f"| **{experiment}** · {variants[experiment]} | {EXPERIMENT_METHODS[experiment]} | "
                         f"EDA + PPG{motion} | EDA{motion} | **{rate:.2%}** | {stress_f1:.4f} |")
     st.markdown("\n".join(overview))
-    st.caption("EDA measures skin conductance, PPG measures optical pulse and ACC measures acceleration. "
-               "Both metrics come from PhysioNet. EmotiBit uses the sensors shown in its own column.")
+    st.caption("The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. EmotiBit records PPG at 25 Hz "
+               "with a different optical sensor. The personal pilot transfers the EDA-only public classifier "
+               "and adds ACC in E1 and E3. The paper compares the EDA-only classifier across both datasets.")
 
     alarms, pca = st.columns([1, 1.15], gap="large")
     with alarms:

@@ -181,7 +181,7 @@ def model_comparison(result, checkpoint, context, sensor_set, personal, waiting=
         ("E3", f"{reference} + ACC", result.fusion, fusion_detail),
     )
     return pd.DataFrame([
-        {"Experiment": experiment, "Method": EXPERIMENT_METHODS[experiment], "Sensor inputs": signals,
+        {"Experiment": experiment, "Method": EXPERIMENT_METHODS[experiment], "Model inputs": signals,
          "Result": {0: "Non-stress", 1: "Stress"}.get(value, "Waiting" if waiting else "Unavailable"),
          "What it means": waiting or detail}
         for experiment, signals, value, detail in rows
@@ -235,8 +235,8 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
         st.caption("H1 uses ACC to check movement. H2 uses k-NN to compare the signal with seven public examples.")
         st.dataframe(model_comparison(result, checkpoint, context, sensor_set, personal, waiting), hide_index=True)
         if personal:
-            st.caption("EmotiBit PPG provides the pulse trace and the bpm estimate. The stress methods "
-                       "use EDA, with ACC in E1 and E3. E2 searches a public EDA-only reference.")
+            st.caption("EmotiBit records EDA, PPG and ACC. PPG provides the pulse trace and bpm estimate. "
+                       "Stress inference transfers the public EDA-only classifier, with ACC in E1 and E3.")
         else:
             st.caption(f"Selected Random Forest inputs for replay: {sensor_set.replace('+', ' + ')}. "
                        "The held-out benchmark above provides independent evaluation.")

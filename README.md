@@ -37,12 +37,16 @@ Start with the [EmotiBit guide](research/06_emotibit/EMOTIBIT_GUIDE.md) for the 
 
 Four experiments test two hypotheses. **H1** checks movement with the accelerometer (ACC). **H2** uses seven nearest neighbors (k-NN) to check whether the signal resembles exercise.
 
-| Experiment | Method | PhysioNet sensors | EmotiBit sensors | Public exercise false alarms |
+**Recorded by EmotiBit** · EDA, **PPG** and ACC. PPG is saved in the CSV and powers the waveform and pulse estimate in Sense.
+
+| Experiment | Method | PhysioNet model inputs | EmotiBit model inputs | Public exercise false alarms |
 | --- | --- | --- | --- | ---: |
 | E0 · Baseline | Random Forest | EDA + PPG | EDA | 61.58% |
 | E1 · H1 | Random Forest + ACC | EDA + PPG + ACC | EDA + ACC | 15.58% |
 | E2 · H2 | Random Forest + k-NN | EDA + PPG | EDA | 2.79% |
 | E3 · H1 + H2 | Random Forest + ACC + k-NN | EDA + PPG + ACC | EDA + ACC | 0.98% |
+
+The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. EmotiBit records PPG at 25 Hz with different optical hardware. The personal pilot transfers the EDA-only public classifier, adding ACC in E1 and E3.
 
 E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 to 0.1785. E1 retained a stress-class F1 of 0.4627. [Benchmark methods](research/05_comparison/BENCHMARK.md#stress-alert-policies)
 
