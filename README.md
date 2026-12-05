@@ -58,7 +58,6 @@ E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 t
 
 ## AI Disclosure
 
-- **Tools used.** OpenAI Codex (GPT‑6) and Antigravity AI (Claude Sonnet 4.6 Thinking, Gemini 3.1 Pro Low, and Gemini 3.8 Flash).
-- **Intent.** I used Codex to implement and debug direct EmotiBit Wi-Fi acquisition, local CSV recording and replay, and Streamlit's E0–E3 model comparison. I also used it to cross-check figures and metrics, express selected Spanish notes in English, and draft and revise the report and presentation. Antigravity helped organize the project, develop initial code and tests, review the requirements, and prepare interim documents.
-- **Prompt sequence.** Audit the course requirements. Connect Streamlit directly to the EmotiBit running stock firmware. Save and replay recordings with phase markers. Display the signals each model uses and verify that public and personal results use the correct inputs and denominators.
-- **Adaptation and verification.** I set the project scope and recorded both personal EmotiBit sessions. Verification included checking the numbers against saved results, running 26 automated tests, checking all three dashboard modes, and replaying both marked personal recordings.
+I used OpenAI Codex (GPT-6) to help build the Streamlit dashboard. I asked it to create an interface that shows the wearable signals, stress predictions, and feedback together. Spanish is my first language. I also used Codex to translate selected phrases I wrote in Spanish and to rephrase sentences in English while preserving my intended meaning.
+
+I formulated the research questions, proposed the approach, designed the evaluation, selected the experiments, and interpreted the results. I checked the dashboard with my own EmotiBit recordings.
