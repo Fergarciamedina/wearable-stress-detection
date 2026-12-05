@@ -9,15 +9,15 @@ The factorial benchmark compares three classifiers on EDA, PPG and their combina
 
 ## Stress alert policies
 
-| Policy | Method | PhysioNet model inputs | EmotiBit model inputs |
-| --- | --- | --- | --- |
-| E0 | Random Forest | EDA + PPG | EDA |
-| E1 | E0 + H1 movement gate | EDA + PPG + ACC | EDA + ACC |
-| E2 | E0 + H2 nearest neighbors | EDA + PPG | EDA |
-| E3 | E0 + H1 + H2 | EDA + PPG + ACC | EDA + ACC |
+| Policy | Method | Public context benchmark |
+| --- | --- | --- |
+| E0 | Random Forest | EDA + PPG |
+| E1 | E0 + H1 movement gate | EDA + PPG + ACC |
+| E2 | E0 + H2 nearest neighbors | EDA + PPG |
+| E3 | E0 + H1 + H2 | EDA + PPG + ACC |
 
 E3 checks movement first. For remaining stress predictions, H2 holds the alert when at least 40% of the seven neighbors are from exercise sessions.
 
-EmotiBit records EDA, PPG and ACC. The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. The differently sampled EmotiBit PPG (25 Hz) is used for its waveform and pulse estimate. The personal transfer experiment uses the public EDA-only classifier and a public EDA-only similarity reference.
+EmotiBit records EDA, PPG and ACC. The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. The EmotiBit PPG (25 Hz) provides the waveform and pulse estimate. The personal transfer experiment and the default PhysioNet replay use the public EDA-only classifier and a public EDA-only similarity reference. E0 and E2 use EDA, while E1 and E3 add ACC.
 
 [Reproduction](REPRODUCTION.md) · [Reading the results](results/PUBLIC_RESULTS.md) · [Architecture](architecture/ARCHITECTURE.md) · [ACT study runner](run_act_eval.py)

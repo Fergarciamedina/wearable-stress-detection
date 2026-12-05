@@ -39,14 +39,16 @@ Four experiments test two hypotheses. **H1** checks movement with the accelerome
 
 **Recorded by EmotiBit** · EDA, **PPG** and ACC. PPG is saved in the CSV and powers the waveform and pulse estimate in Sense.
 
-| Experiment | Method | PhysioNet model inputs | EmotiBit model inputs | Public exercise false alarms |
-| --- | --- | --- | --- | ---: |
-| E0 · Baseline | Random Forest | EDA + PPG | EDA | 61.58% |
-| E1 · H1 | Random Forest + ACC | EDA + PPG + ACC | EDA + ACC | 15.58% |
-| E2 · H2 | Random Forest + k-NN | EDA + PPG | EDA | 2.79% |
-| E3 · H1 + H2 | Random Forest + ACC + k-NN | EDA + PPG + ACC | EDA + ACC | 0.98% |
+**Shared dashboard configuration.** PhysioNet replay, EmotiBit CSV and EmotiBit Live default to the public EDA classifier. E0 and E2 use EDA. E1 and E3 use EDA + ACC. E1 guides feedback in all three views. Choose EDA + PPG in PhysioNet replay to explore the public optical input. Evaluating a marked EmotiBit session with rest and stress-task windows shows the EDA-only E0 comparison with the public baseline.
 
-The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. EmotiBit records PPG at 25 Hz with different optical hardware. The personal pilot transfers the EDA-only public classifier, adding ACC in E1 and E3.
+**PhysioNet E0–E3 benchmark.** This separate experiment uses Empatica E4 PPG at 64 Hz.
+
+| Experiment | Method | Benchmark inputs | Exercise false alarms |
+| --- | --- | --- | ---: |
+| E0 · Baseline | Random Forest | EDA + PPG | 61.58% |
+| E1 · H1 | Random Forest + ACC | EDA + PPG + ACC | 15.58% |
+| E2 · H2 | Random Forest + k-NN | EDA + PPG | 2.79% |
+| E3 · H1 + H2 | Random Forest + ACC + k-NN | EDA + PPG + ACC | 0.98% |
 
 E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 to 0.1785. E1 retained a stress-class F1 of 0.4627. [Benchmark methods](research/05_comparison/BENCHMARK.md#stress-alert-policies)
 

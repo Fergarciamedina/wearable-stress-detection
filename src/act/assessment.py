@@ -43,7 +43,7 @@ class Assessment:
         return STATE_ACTIONS[self.state]
 
 
-def assess(checkpoint, context, channels, rates, end, *, personal):
+def assess(checkpoint, context, channels, rates, end):
     if checkpoint is None:
         return Assessment("Uncertain", "The Random Forest checkpoint is unavailable.")
     try:
@@ -81,8 +81,6 @@ def assess(checkpoint, context, channels, rates, end, *, personal):
             "Wrist movement crossed the H1 threshold. Physical activity could explain the stress signal."
             if result.binary else "Wrist movement crossed the H1 threshold. The base model did not flag stress."
         )
-    elif not personal and result.binary and result.h2 == 0:
-        result.reason = "The model flagged stress and the proportion of exercise neighbors crossed the H2 threshold."
     elif result.binary and result.movement is None:
         result.reason = "The model flagged stress. Movement context is unavailable for this window."
     elif result.binary:
@@ -155,7 +153,7 @@ def evaluate_personal(checkpoint, context, channels, rates, events, duration):
             continue
         stop = min(duration, events[index + 1][0]) if index + 1 < len(events) else duration
         for end in np.arange(max(0, start) + 30, stop + 1e-7, STRIDE_SECONDS):
-            result = assess(checkpoint, context, channels, rates, end, personal=True)
+            result = assess(checkpoint, context, channels, rates, end)
             rows.append({"end_s": round(end, 3), "phase": phase, "score": result.score,
                          "baseline": result.binary, "H1": result.h1, "H2": result.h2,
                          "fusion": result.fusion, "exercise_neighbors": result.exercise_neighbors,

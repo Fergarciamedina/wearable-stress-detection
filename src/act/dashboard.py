@@ -23,6 +23,7 @@ from src.act.emotibit import LiveReceiver, PHASES, STOCK_RATES, open_csv_files, 
 from src.act.local_feedback import compare_feedback
 from src.act.research_view import (
     EXPERIMENT_METHODS, exercise_alarms, show_alarm_chart, show_live_exercise, show_public_analysis,
+    show_transfer_comparison,
 )
 from src.act.live_transport import AUTO, DIRECT, USB, WIFI, usb_ports
 from src.act.signals import PPG_TAGS, WINDOW_SECONDS, load_checkpoint, physionet_channels, window_at
@@ -39,6 +40,8 @@ st.session_state.setdefault("signal_source", default_view)
 mode = st.sidebar.radio("Signal source", views, key="signal_source")
 rail = st.sidebar.empty()
 GUIDED_PAIR = "Two guided tests"
+TRANSFER_INPUTS = "EDA"
+PUBLIC_RESEARCH = default_config.code_dir / "research/05_comparison"
 
 
 def show_device_orientation(channels, rates, end):
@@ -150,13 +153,12 @@ def models_for(sensor):
 def model_comparison(result, checkpoint, context, sensor_set, personal, waiting=None):
     base_signals = {"EDA": "EDA", "PPG": "PPG", "EDA+PPG": "EDA + PPG"}
     base = base_signals[sensor_set]
-    reference = base if personal else base_signals[context["sensor_set"]] if context else base
     matches = context and context["sensor_set"] == sensor_set and context.get("similarity") is not None
     reference_missing = "The matching public similarity reference is missing."
     if matches:
         reference_missing = "Waiting for a usable base-model window."
-    elif context and not personal:
-        reference_missing = f"Select {reference} in Model inputs."
+    elif context and not personal and context["sensor_set"] != sensor_set:
+        reference_missing = f"Select {base_signals[context['sensor_set']]} to use the available similarity reference."
 
     base_detail = "Random Forest score before movement or similarity checks."
     if result.binary is None:
@@ -177,8 +179,8 @@ def model_comparison(result, checkpoint, context, sensor_set, personal, waiting=
     rows = (
         ("E0", base, result.binary, base_detail),
         ("E1", f"{base} + ACC", result.h1, h1_detail),
-        ("E2", reference, result.h2, h2_detail),
-        ("E3", f"{reference} + ACC", result.fusion, fusion_detail),
+        ("E2", base, result.h2, h2_detail),
+        ("E3", f"{base} + ACC", result.fusion, fusion_detail),
     )
     return pd.DataFrame([
         {"Experiment": experiment, "Method": EXPERIMENT_METHODS[experiment], "Model inputs": signals,
@@ -192,7 +194,7 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
     checkpoint, context = models_for(sensor_set) if waiting is None else (None, None)
     if waiting is None:
         eda, pulse = sense_summary(channels, rates, end)
-        result = assess(checkpoint, context, channels, rates, end, personal=personal)
+        result = assess(checkpoint, context, channels, rates, end)
     else:
         eda = pulse = None
         result = Assessment("Uncertain", waiting)
@@ -213,6 +215,7 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
                         f"**EDA · Skin conductance** · {eda_label}  \n**ACC · Movement** · {motion}")
         with st.container(border=True):
             st.subheader("Think · Estimate")
+            st.caption(f"E0 model input · {sensor_set.replace('+', ' + ')}")
             state_display = {
                 "No stress signal": st.success, "Possible mental stress": st.warning,
                 "Possible physical exertion": st.info, "Uncertain": st.info,
@@ -226,8 +229,7 @@ def show_assessment(rail, channels, rates, end, sensor_set, *, personal, waiting
         with st.container(border=True):
             st.subheader("Act · Respond")
             st.write(result.action)
-            if personal:
-                st.caption("Uses the E1 movement decision. E2 and E3 are shown for evaluation.")
+            st.caption("E1 guides feedback. E2 and E3 are research comparisons.")
 
     with st.expander("E0–E3 · Model comparison and signal quality", expanded=waiting is None):
         if waiting is None:
@@ -297,11 +299,12 @@ def load_public(root, subject, activity):
 
 
 def public_mode(rail):
-    show_public_analysis(default_config.code_dir / "research/05_comparison")
+    show_public_analysis(PUBLIC_RESEARCH)
     st.header("PhysioNet replay")
     wearable = default_config.raw_data_dir / "Wearable_Dataset"
     if not wearable.is_dir():
-        show_assessment(rail, {}, {}, 0, "EDA+PPG", personal=False, waiting="Install the public dataset to replay a session.")
+        show_assessment(rail, {}, {}, 0, TRANSFER_INPUTS, personal=False,
+                        waiting="Install the public dataset to replay a session.")
         return
     st.subheader("Recorded signal replay")
     activity = st.sidebar.selectbox("Session type", ("STRESS", "AEROBIC", "ANAEROBIC"))
@@ -323,7 +326,11 @@ def public_mode(rail):
                       if interval["start_s"] <= end - WINDOW_SECONDS and end <= interval["end_s"]), None)
     else:
         phase = f"{activity.title()} exercise"
-    sensor_set = st.sidebar.selectbox("Model inputs", ("EDA+PPG", "EDA", "PPG") if "PG" in channels else ("EDA",))
+    sensor_sets = (TRANSFER_INPUTS, "EDA+PPG", "PPG") if "PG" in channels else (TRANSFER_INPUTS,)
+    sensor_set = st.sidebar.selectbox(
+        "Replay model inputs", sensor_sets, format_func=lambda value: value.replace("+", " + "),
+        help="EDA matches EmotiBit CSV and Live. Choose a PPG input to explore the public recordings.",
+    )
     rates = {"EA": session["eda_fs"], "PG": session["bvp_fs"], **dict.fromkeys(("AX", "AY", "AZ"), session["acc_fs"])}
     show_assessment(rail, channels, rates, end, sensor_set, personal=False, activity=phase)
 
@@ -376,6 +383,9 @@ def show_session_results(rows):
         st.info("There are no comparable rest, task or exercise windows with usable signals.")
     else:
         st.dataframe(metrics, hide_index=True)
+        e0 = metrics.loc[metrics["Method"].eq("E0")].dropna(subset=["Macro-F1", "Balanced accuracy"])
+        if not e0.empty:
+            show_transfer_comparison(PUBLIC_RESEARCH / "results", e0.iloc[0])
     alarms = exercise_alarms(frame, WINDOW_METHODS)
     if not alarms.empty:
         show_alarm_chart(alarms)
@@ -403,7 +413,10 @@ def show_session_results(rows):
         threshold = alt.Chart(pd.DataFrame({"threshold": [0.5]})).mark_rule(
             strokeDash=[4, 4], color="#687485"
         ).encode(y="threshold:Q")
-        st.altair_chart((timeline + threshold).properties(height=210, width="container", title="Stress score by recorded phase"))
+        st.altair_chart((timeline + threshold).properties(
+            height=210, width="container", title="Stress score by recorded phase",
+            autosize=alt.AutoSizeParams(type="fit-x", contains="padding"),
+        ))
         st.caption("The dashed line marks E0’s 50% decision threshold. Missing points indicate windows rejected by its signal checks.")
     st.download_button("Download window predictions", frame.rename(columns=WINDOW_METHODS).to_csv(index=False),
                        file_name="personal-window-results.csv", mime="text/csv")
@@ -426,7 +439,8 @@ def csv_mode(rail, rates):
             files = st.file_uploader("EmotiBit recording CSV or DataParser channel CSVs from one session",
                                      type="csv", accept_multiple_files=True)
             if not files:
-                show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Choose a saved test or add a recording.")
+                show_assessment(rail, {}, {}, 0, TRANSFER_INPUTS, personal=True,
+                                waiting="Choose a saved test or add a recording.")
                 return
             events_file = st.file_uploader("Matching phase markers CSV (optional)", type="csv")
         channels, origin_ms = read_recordings(files, rates)
@@ -438,7 +452,7 @@ def csv_mode(rail, rates):
     end = replay_end(channels)
     phase = next((tag for (start, tag), (stop, _) in zip(events, events[1:])
                   if start <= end - WINDOW_SECONDS and end <= stop), None)
-    _, checkpoint, context = show_assessment(rail, channels, rates, end, "EDA", personal=True, activity=phase)
+    _, checkpoint, context = show_assessment(rail, channels, rates, end, TRANSFER_INPUTS, personal=True, activity=phase)
     if events:
         with st.expander("Experiment · Compare predictions with marked activities", expanded=bool(selected)):
             st.caption("Phase markers label the activities. The comparison uses the same valid windows for available methods. "
@@ -637,7 +651,8 @@ def live_mode(rail, rates):
         st.rerun()
     if receiver is None:
         st.caption("USB serial port detected." if usb_ports() else "USB serial port not detected.")
-        show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Start the receiver to connect your EmotiBit.")
+        show_assessment(rail, {}, {}, 0, TRANSFER_INPUTS, personal=True,
+                        waiting="Start the receiver to connect your EmotiBit.")
         live_protocol(None, plan, phases, slug, suggested)
         return
 
@@ -671,14 +686,15 @@ def live_mode(rail, rates):
         phase = receiver.events[-1][1] if receiver.events else None
         if channels and receiving:
             end = (receiver.view_latest - receiver.view_origin) / 1000 + 1e-7
-            result, _, _ = show_assessment(rail, channels, rates, end, "EDA", personal=True, activity=phase)
+            result, _, _ = show_assessment(rail, channels, rates, end, TRANSFER_INPUTS, personal=True, activity=phase)
             if receiver.capture is not None:
                 try:
                     receiver.record_assessment(result)
                 except OSError as error:
                     st.error(f"Could not write the prediction log: {error}")
         else:
-            show_assessment(rail, {}, {}, 0, "EDA", personal=True, waiting="Waiting for fresh device signals.", activity=phase)
+            show_assessment(rail, {}, {}, 0, TRANSFER_INPUTS, personal=True,
+                            waiting="Waiting for fresh device signals.", activity=phase)
 
         if receiver.capture is not None:
             show_live_exercise(receiver.capture)

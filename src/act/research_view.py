@@ -62,27 +62,27 @@ def show_alarm_chart(data, *, public=False):
 
 def show_public_analysis(root):
     results = root / "results"
-    st.subheader("E0–E3 · Stress alerts during exercise")
+    st.subheader("PhysioNet benchmark · E0–E3 with EDA + PPG")
     st.write("Four experiments test two hypotheses. **H1** uses the accelerometer to check for movement. "
              "**H2** uses seven nearest neighbors (k-NN) to check how closely a window resembles exercise.")
-    st.markdown("**Recorded by EmotiBit** · EDA (skin conductance), **PPG (optical pulse)** and ACC (movement).")
-    st.caption("EmotiBit PPG is saved in the CSV and powers the waveform and pulse estimate in Sense.")
+    st.markdown("**Shared replay and live configuration** · E0 and E2 use **EDA**. E1 and E3 use **EDA + ACC**. "
+                "The sensors and results below belong to the PhysioNet EDA + PPG benchmark.")
     comparison = pd.read_csv(results / "movement_context.csv").rename(columns={
         "experiment": "Experiment", "exercise_far_mean": "Rate", "f1_stress_mean": "Stress F1",
     }).set_index("Experiment").loc[list(EXPERIMENTS)].reset_index()
     variants = {"E0": "Baseline", "E1": "H1", "E2": "H2", "E3": "H1 + H2"}
     overview = [
-        "| Experiment | Method | PhysioNet model inputs | EmotiBit model inputs | Public exercise false alarms | Public stress F1 |",
-        "| --- | --- | --- | --- | ---: | ---: |",
+        "| Experiment | Method | Benchmark inputs | Exercise false alarms | Stress F1 |",
+        "| --- | --- | --- | ---: | ---: |",
     ]
     for experiment, rate, stress_f1 in comparison[["Experiment", "Rate", "Stress F1"]].itertuples(index=False):
         motion = " + ACC" if experiment in {"E1", "E3"} else ""
         overview.append(f"| **{experiment}** · {variants[experiment]} | {EXPERIMENT_METHODS[experiment]} | "
-                        f"EDA + PPG{motion} | EDA{motion} | **{rate:.2%}** | {stress_f1:.4f} |")
+                        f"EDA + PPG{motion} | **{rate:.2%}** | {stress_f1:.4f} |")
     st.markdown("\n".join(overview))
-    st.caption("The public E0–E3 benchmark uses Empatica E4 PPG at 64 Hz. EmotiBit records PPG at 25 Hz "
-               "with a different optical sensor. The personal pilot transfers the EDA-only public classifier "
-               "and adds ACC in E1 and E3. The paper compares the EDA-only classifier across both datasets.")
+    st.caption("EmotiBit records EDA, PPG and ACC. The public benchmark uses Empatica E4 PPG at 64 Hz. "
+               "EmotiBit uses its own 25 Hz optical signal for the pulse trace and bpm estimate. "
+               "The personal transfer experiment uses the public EDA-only classifier.")
 
     alarms, pca = st.columns([1, 1.15], gap="large")
     with alarms:
@@ -133,10 +133,27 @@ def show_public_analysis(root):
             y=alt.Y("Macro-F1:Q", title="Mean participant Macro-F1 (0–1)", scale=alt.Scale(domain=[0, 1])),
             color=alt.Color("Model:N"),
             tooltip=["Model:N", "Sensors:N", alt.Tooltip("Macro-F1:Q", format=".3f")],
-        ).properties(height=240, width="container", title="Rest–stress classification by sensor set"))
+        ).properties(height=240, width="container", title="Rest–stress classification by sensor set",
+                     autosize=alt.AutoSizeParams(type="fit-x", contains="padding")))
         st.caption("PhysioNet. Means across three seeds with participant-wise held-out validation. "
                    "This model × sensor benchmark is separate from the E0–E3 context benchmark.")
         st.dataframe(grouped.round(3), hide_index=True)
+
+
+def show_transfer_comparison(results, personal):
+    public = pd.read_csv(results / "physionet_factorial.csv")
+    public_eda = public.loc[(public["model"] == "RandomForest") & (public["sensor_config"] == "EDA")]
+    macro_f1 = public_eda["macro_f1_subject_mean"].mean()
+    balanced_acc = public_eda["balanced_acc"].mean()
+    st.markdown("#### E0 transfer · Random Forest with EDA in both datasets")
+    st.markdown(
+        "| Evaluation | Macro-F1 | Balanced accuracy |\n"
+        "| --- | ---: | ---: |\n"
+        f"| PhysioNet · held-out participants | {macro_f1:.3f} | {balanced_acc:.3f} |\n"
+        f"| EmotiBit · this marked session | {personal['Macro-F1']:.3f} | {personal['Balanced accuracy']:.3f} |"
+    )
+    st.caption("The public row averages three seeds. The personal row uses one recording with both rest "
+               "and stress-task labels. Both rows use the EDA-only Random Forest configuration.")
 
 
 def show_live_exercise(capture):

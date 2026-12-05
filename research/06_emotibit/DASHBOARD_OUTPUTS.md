@@ -9,17 +9,21 @@ Open the dashboard and select PhysioNet, EmotiBit CSV or EmotiBit Live. The thre
 | Act | Guidance from the contextual result. Movement can hold a stress alert. A weak or incomplete signal produces guidance to wait or check contact. |
 | Experiment | Live phase markers, a separate 1–5 self-rating and window predictions. Replay a marked session to compare predicted labels with activities. |
 
-PhysioNet replay defaults to EDA + PPG. The four methods are E0 (the base Random Forest), E1 (H1 movement check), E2 (H2 similarity check) and E3 (H1 and H2 together). Independent public evaluation comes from the held-out benchmarks. For EmotiBit, E0 uses EDA and E1 adds acceleration on the public 32 Hz reference grid. E2 uses a separate EDA-only neighbor index fitted on the public cohort, and E3 combines both checks. The PPG sensor signal is displayed separately. E2 and E3 are exploratory on EmotiBit. The live ACT guidance uses E1.
+PhysioNet replay defaults to the same EDA model as EmotiBit CSV and Live. E0 and E2 use EDA. E1 and E3 add acceleration on the public 32 Hz reference grid. E2 uses a separate EDA-only neighbor index fitted on the public cohort. ACT guidance follows E1 in all three views.
+
+Use **Replay model inputs** in PhysioNet to explore the PPG or EDA + PPG classifier. The public E0–E3 benchmark evaluates EDA + PPG in held-out participants. EmotiBit PPG is recorded and displayed in the signal trace and in Sense.
 
 **Model comparison and signal quality** lists the inputs for each method and explains unavailable results. In the ACC trace, the board diagram shows the face orientation relative to gravity when the device is steady. The angle is 0° facing up, 90° sideways and 180° facing down. The diagram initially marks the sensor's +Z face. In Live, use **Set LED side reference** with the lights facing up on a flat table to identify the device's physical face. That reference also applies to CSV replay in the same app session. Compass heading requires magnetometer data.
 
 ## Show the research figures
 
-- **PhysioNet** opens with E0–E3, the algorithms and sensors for each variant, and the held-out exercise false alarm rates. Stress-class F1 shows the cost of suppressing alerts. The PCA plot beside the false alarm chart shows the overlap among REST, STRESS and EXERCISE and the variance explained by PC1 and PC2. H2 uses the original standardized features.
+- **PhysioNet** opens with the held-out EDA + PPG benchmark, with algorithms, inputs and exercise false alarm rates for E0–E3. Stress-class F1 shows the cost of suppressing alerts. The PCA plot shows the overlap among REST, STRESS and EXERCISE and the variance explained by PC1 and PC2. H2 uses the original standardized features.
 - **Detailed public benchmarks** shows the context experiment metrics and plots participant-mean Macro-F1 for each classifier and input combination.
 - **EmotiBit CSV** shows alerts and denominators for a saved exercise phase. During an active exercise recording, **Live research · exercise alerts** updates from the prediction log once a complete marked exercise window becomes available.
 
 ## Evaluate a personal session
+
+The results for a session with both rest and stress-task windows include the EDA-only E0 metrics for the session and the held-out public baseline.
 
 1. Start the guided counting and movement tests in EmotiBit Live. Tap a stress rating when each timer ends. The app saves the ratings, phase markers and separate recordings automatically.
 2. Click **Review saved tests** and choose a local recording. You can also upload a raw signal CSV and its matching `_events.csv`. Select **Evaluate marked recording**. Complete 30-second windows are scored every 15 seconds. Windows that straddle phases and recovery windows are excluded from the rest/stress metrics. Exercise false alarms are reported independently. Compare methods on the same eligible windows. The timeline plots E0 scores by task phase and the coverage table shows how many windows passed its signal checks.
