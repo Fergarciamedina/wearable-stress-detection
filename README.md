@@ -53,3 +53,10 @@ Four experiments test two hypotheses. **H1** checks movement with the accelerome
 E3 had the fewest exercise alerts. Its stress-class F1 fell from 0.4660 for E0 to 0.1785. E1 retained a stress-class F1 of 0.4627. [Benchmark methods](research/05_comparison/BENCHMARK.md#stress-alert-policies)
 
 **10 EDA + 10 PPG features → PCA → PC1 (36.27%) + PC2 (20.83%)**. The two axes explain **57.10%** of variance in the plotted sample. The [PCA plot](research/05_comparison/architecture/visualizations/pca_vector_space.png) shows how rest, stress-task and exercise windows overlap. Random Forest predicts stress, and k-NN searches all 20 standardized features. [PCA methods](research/05_comparison/architecture/visualizations/PCA_EXPLORATION.md)
+
+## AI Disclosure
+
+- **Tools used.** OpenAI Codex (GPT‑6) and Antigravity AI (Claude Sonnet 4.6 Thinking, Gemini 3.1 Pro Low, and Gemini 3.8 Flash).
+- **Intent.** I used Codex to implement and debug direct EmotiBit Wi-Fi acquisition, local CSV recording and replay, and Streamlit's E0–E3 model comparison. I also used it to cross-check figures and metrics, express selected Spanish notes in English, and draft and revise the report and presentation. Antigravity helped organize the project, develop initial code and tests, review the requirements, and prepare interim documents.
+- **Prompt sequence.** Audit the course requirements. Connect Streamlit directly to the EmotiBit running stock firmware. Save and replay recordings with phase markers. Display the signals each model uses and verify that public and personal results use the correct inputs and denominators.
+- **Adaptation and verification.** I set the project scope and recorded both personal EmotiBit sessions. Verification included checking the numbers against saved results, running 26 automated tests, checking all three dashboard modes, and replaying both marked personal recordings.
